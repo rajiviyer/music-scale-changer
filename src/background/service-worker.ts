@@ -1,4 +1,5 @@
 import type { Message, SpikeResult } from '../shared/messages';
+import { ensureYouTubeContentScript, isYouTubeWatchUrl } from '../shared/content-script';
 
 const OFFSCREEN_URL = 'src/offscreen/offscreen.html';
 
@@ -50,7 +51,22 @@ async function runTabCaptureSpike(semitones: number, tabId: number): Promise<Spi
   };
 }
 
+/** Inject content script when YouTube SPA navigation skipped declarative injection. */
+chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+  if (changeInfo.status !== 'complete' || !isYouTubeWatchUrl(tab.url)) {
+    return;
+  }
+  void ensureYouTubeContentScript(tabId);
+});
+
 chrome.runtime.onMessage.addListener((message: Message, _sender, sendResponse) => {
+  if (message.type === 'ENSURE_CONTENT_SCRIPT') {
+    void ensureYouTubeContentScript(message.payload.tabId).then((ok) => {
+      sendResponse({ ok });
+    });
+    return true;
+  }
+
   if (message.type === 'RUN_TAB_CAPTURE_SPIKE') {
     void runTabCaptureSpike(message.payload.semitones, message.payload.tabId).then((payload) => {
       sendResponse({ type: 'SPIKE_RESULT', payload });

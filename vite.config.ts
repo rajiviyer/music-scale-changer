@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import manifest from './manifest.config';
 
 export default defineConfig(({ mode }) => ({
+  base: './',
   plugins: [
     crx({
       manifest,
@@ -15,6 +16,7 @@ export default defineConfig(({ mode }) => ({
   ],
   build: {
     sourcemap: mode === 'development',
+    modulePreload: false,
     rollupOptions: {
       input: {
         offscreen: resolve(__dirname, 'src/offscreen/offscreen.html'),

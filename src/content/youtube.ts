@@ -1,5 +1,25 @@
 import type { ConnectionState, Message, SpikeResult, VideoMetadata } from '../shared/messages';
 
+declare global {
+  interface Window {
+    __mscContentScriptLoaded?: boolean;
+  }
+}
+
+chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  if (message.type === 'PING') {
+    sendResponse({ ok: true });
+    return false;
+  }
+  return false;
+});
+
+if (!window.__mscContentScriptLoaded) {
+  window.__mscContentScriptLoaded = true;
+  bootContentScript();
+}
+
+function bootContentScript(): void {
 const state: {
   connection: ConnectionState;
   video?: VideoMetadata;
@@ -9,7 +29,7 @@ const state: {
 };
 
 function getVideoElement(): HTMLVideoElement | null {
-  return document.querySelector('video.html5-main-video, video');
+  return document.querySelector('video.html5-main-video') ?? document.querySelector('video');
 }
 
 function getVideoMetadata(): VideoMetadata | undefined {
@@ -18,7 +38,10 @@ function getVideoMetadata(): VideoMetadata | undefined {
     return undefined;
   }
 
-  const videoId = new URLSearchParams(location.search).get('v') ?? location.pathname.split('/').pop() ?? '';
+  const videoId =
+    new URLSearchParams(location.search).get('v') ??
+    location.pathname.match(/\/shorts\/([^/?]+)/)?.[1] ??
+    '';
   const title =
     document.querySelector('h1 yt-formatted-string, h1.title')?.textContent?.trim() ??
     document.title.replace(' - YouTube', '');
@@ -35,26 +58,30 @@ function getVideoMetadata(): VideoMetadata | undefined {
 
 function updateConnection(next: ConnectionState): void {
   state.connection = next;
-  void chrome.runtime.sendMessage({
-    type: 'STATE',
-    payload: {
-      connection: state.connection,
-      video: getVideoMetadata(),
-      spike: state.lastSpike,
-    },
-  } satisfies Message);
+}
+
+function resetAudioGraph(): void {
+  activeGraph?.dispose();
+  activeGraph = null;
+  mediaSource = null;
+  if (audioContext) {
+    void audioContext.close();
+    audioContext = null;
+  }
 }
 
 let activeGraph: { dispose: () => void; setSemitones: (n: number) => void } | null = null;
 let audioContext: AudioContext | null = null;
 let mediaSource: MediaElementAudioSourceNode | null = null;
+let boundVideo: HTMLVideoElement | null = null;
+let observedVideo: HTMLVideoElement | null = null;
 
-async function runMediaElementSpike(semitones: number): Promise<SpikeResult> {
+async function ensurePitchGraph(semitones: number): Promise<SpikeResult> {
   const video = getVideoElement();
   if (!video) {
-    const result = {
+    const result: SpikeResult = {
       ok: false,
-      method: 'media_element' as const,
+      method: 'media_element',
       message: 'No YouTube video element found.',
     };
     state.lastSpike = result;
@@ -67,22 +94,32 @@ async function runMediaElementSpike(semitones: number): Promise<SpikeResult> {
     return {
       ok: false,
       method: 'media_element',
-      message: 'Press Play on the video, then retry the spike.',
+      message: 'Press Play on the video, then retry.',
     };
   }
 
   try {
-    audioContext ??= new AudioContext();
+    if (boundVideo && boundVideo !== video) {
+      resetAudioGraph();
+    }
+
+    if (activeGraph) {
+      activeGraph.setSemitones(semitones);
+      const result = summarizeSuccess(semitones, 'Updated pitch on existing graph.');
+      state.lastSpike = result;
+      updateConnection('connected_direct');
+      return result;
+    }
+
+    audioContext = new AudioContext();
     if (audioContext.state === 'suspended') {
       await audioContext.resume();
     }
 
-    if (!mediaSource) {
-      mediaSource = audioContext.createMediaElementSource(video);
-    }
+    mediaSource = audioContext.createMediaElementSource(video);
+    boundVideo = video;
 
-    activeGraph?.dispose();
-    const { createPitchGraph, summarizeSpike } = await import('../shared/pitch-graph');
+    const { createPitchGraph } = await import('../shared/pitch-graph');
     let latencyMs = 0;
     activeGraph = await createPitchGraph(mediaSource, audioContext, {
       semitones,
@@ -91,20 +128,21 @@ async function runMediaElementSpike(semitones: number): Promise<SpikeResult> {
       },
     });
 
-    const result = summarizeSpike(
-      'media_element',
-      true,
-      `createMediaElementSource() connected; pitch shift ${semitones >= 0 ? '+' : ''}${semitones} st.`,
+    const result = summarizeSuccess(
+      semitones,
+      `Connected to video element; pitch shift ${formatSemitones(semitones)}.`,
       latencyMs,
     );
     state.lastSpike = result;
     updateConnection('connected_direct');
     return result;
   } catch (error) {
+    resetAudioGraph();
+    boundVideo = null;
     const message = error instanceof Error ? error.message : String(error);
-    const result = {
+    const result: SpikeResult = {
       ok: false,
-      method: 'media_element' as const,
+      method: 'media_element',
       message: `Media element hook failed: ${message}`,
     };
     state.lastSpike = result;
@@ -113,36 +151,56 @@ async function runMediaElementSpike(semitones: number): Promise<SpikeResult> {
   }
 }
 
-function bindNavigation(): void {
+function formatSemitones(semitones: number): string {
+  return `${semitones >= 0 ? '+' : ''}${semitones} st`;
+}
+
+function summarizeSuccess(semitones: number, message: string, latencyMs?: number): SpikeResult {
+  return {
+    ok: true,
+    method: 'media_element',
+    message: `${message} (${formatSemitones(semitones)})`,
+    latencyMs,
+  };
+}
+
+function bindVideo(video: HTMLVideoElement): void {
+  if (video === observedVideo) {
+    return;
+  }
+  observedVideo = video;
+
+  video.addEventListener('play', () => {
+    if (!activeGraph && state.connection !== 'connected_direct') {
+      updateConnection('needs_playback');
+    }
+  });
+
+  updateConnection(activeGraph ? 'connected_direct' : video.paused ? 'needs_playback' : 'needs_playback');
+}
+
+function watchForVideo(): void {
+  const attach = () => {
+    const video = getVideoElement();
+    if (!video) {
+      updateConnection('idle');
+      return;
+    }
+    bindVideo(video);
+  };
+
+  attach();
+  const observer = new MutationObserver(attach);
+  observer.observe(document.documentElement, { childList: true, subtree: true });
   document.addEventListener('yt-navigate-finish', () => {
-    activeGraph?.dispose();
-    activeGraph = null;
-    mediaSource = null;
-    audioContext?.close().catch(() => undefined);
-    audioContext = null;
-    updateConnection(getVideoElement() ? 'needs_playback' : 'idle');
+    resetAudioGraph();
+    boundVideo = null;
+    observedVideo = null;
+    attach();
   });
 }
 
-function bindPlaybackSignals(): void {
-  const video = getVideoElement();
-  if (!video) {
-    updateConnection('idle');
-    return;
-  }
-
-  const onPlay = () => {
-    if (state.connection === 'needs_playback' || state.connection === 'idle') {
-      updateConnection('needs_playback');
-    }
-  };
-
-  video.addEventListener('play', onPlay);
-  updateConnection(video.paused ? 'needs_playback' : 'needs_playback');
-}
-
-bindNavigation();
-bindPlaybackSignals();
+watchForVideo();
 
 chrome.runtime.onMessage.addListener((message: Message, _sender, sendResponse) => {
   if (message.type === 'GET_STATE') {
@@ -154,11 +212,11 @@ chrome.runtime.onMessage.addListener((message: Message, _sender, sendResponse) =
         spike: state.lastSpike,
       },
     });
-    return true;
+    return false;
   }
 
   if (message.type === 'RUN_MEDIA_SPIKE') {
-    void runMediaElementSpike(message.payload.semitones).then((payload) => {
+    void ensurePitchGraph(message.payload.semitones).then((payload) => {
       sendResponse({ type: 'SPIKE_RESULT', payload });
     });
     return true;
@@ -167,10 +225,11 @@ chrome.runtime.onMessage.addListener((message: Message, _sender, sendResponse) =
   if (message.type === 'SET_SEMITONES' && activeGraph) {
     activeGraph.setSemitones(message.payload.semitones);
     sendResponse({ ok: true });
-    return true;
+    return false;
   }
 
   return false;
 });
 
-console.info('[music-scale-changer] Phase 0 content script loaded');
+console.info('[music-scale-changer] content script ready');
+}

@@ -21,6 +21,9 @@ export interface SpikeResult {
 }
 
 export type Message =
+  | { type: 'PING' }
+  | { type: 'PONG'; payload: { ok: true } }
+  | { type: 'ENSURE_CONTENT_SCRIPT'; payload: { tabId: number } }
   | { type: 'GET_STATE' }
   | { type: 'STATE'; payload: { connection: ConnectionState; video?: VideoMetadata; spike?: SpikeResult } }
   | { type: 'RUN_MEDIA_SPIKE'; payload: { semitones: number } }
