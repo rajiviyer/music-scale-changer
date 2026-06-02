@@ -1,41 +1,31 @@
-import type { ConnectionState, Message, SpikeResult } from '../shared/messages';
+import type { Message, PlayerStatePayload } from '../shared/messages';
+import { CONNECTION_LABELS } from '../shared/messages';
 import { isYouTubeWatchUrl } from '../shared/content-script';
+import {
+  formatTransposition,
+  getMaxSemitones,
+  loadGlobalSettings,
+  type GlobalSettings,
+} from '../shared/storage';
 
 const connectionEl = document.querySelector<HTMLParagraphElement>('#connection-state')!;
-const metaEl = document.querySelector<HTMLDListElement>('#video-meta')!;
-const spikeEl = document.querySelector<HTMLPreElement>('#spike-result')!;
+const videoMetaEl = document.querySelector<HTMLElement>('#video-meta')!;
+const videoTitleEl = document.querySelector<HTMLParagraphElement>('#video-title')!;
+const videoChannelEl = document.querySelector<HTMLParagraphElement>('#video-channel')!;
+const pitchControlsEl = document.querySelector<HTMLElement>('#pitch-controls')!;
+const tabCaptureSectionEl = document.querySelector<HTMLElement>('#tab-capture-section')!;
+const transpositionEl = document.querySelector<HTMLOutputElement>('#transposition-label')!;
 const semitonesEl = document.querySelector<HTMLInputElement>('#semitones')!;
+const semitonesValueEl = document.querySelector<HTMLOutputElement>('#semitones-value')!;
+const fineTuneEl = document.querySelector<HTMLInputElement>('#fine-tune')!;
+const fineTuneValueEl = document.querySelector<HTMLOutputElement>('#fine-tune-value')!;
+const statusMessageEl = document.querySelector<HTMLParagraphElement>('#status-message')!;
+const resetBtn = document.querySelector<HTMLButtonElement>('#reset-pitch')!;
+const tabCaptureBtn = document.querySelector<HTMLButtonElement>('#enable-tab-capture')!;
 
-function renderState(payload: {
-  connection: ConnectionState;
-  video?: { title: string; channel: string; videoId: string; durationSec: number };
-  spike?: SpikeResult;
-}): void {
-  connectionEl.textContent = payload.connection.replaceAll('_', ' ');
-
-  if (payload.video?.title) {
-    metaEl.hidden = false;
-    metaEl.innerHTML = `
-      <dt>Title</dt><dd>${escapeHtml(payload.video.title)}</dd>
-      <dt>Channel</dt><dd>${escapeHtml(payload.video.channel)}</dd>
-      <dt>Video ID</dt><dd>${escapeHtml(payload.video.videoId || '—')}</dd>
-    `;
-  } else {
-    metaEl.hidden = true;
-  }
-
-  if (payload.spike) {
-    spikeEl.textContent = JSON.stringify(payload.spike, null, 2);
-  }
-}
-
-function escapeHtml(value: string): string {
-  return value
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
-}
+let globalSettings: GlobalSettings | null = null;
+let applyTimer: number | undefined;
+let syncingFromState = false;
 
 async function queryActiveTab(): Promise<chrome.tabs.Tab> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -61,76 +51,165 @@ async function sendTabMessage<T extends Message>(tabId: number, message: T): Pro
   return chrome.tabs.sendMessage(tabId, message) as Promise<Message | undefined>;
 }
 
+function updateSliderLimits(): void {
+  if (!globalSettings) {
+    return;
+  }
+  const max = getMaxSemitones(globalSettings);
+  semitonesEl.min = String(-max);
+  semitonesEl.max = String(max);
+}
+
+function syncControlsFromState(payload: PlayerStatePayload): void {
+  syncingFromState = true;
+  semitonesEl.value = String(payload.semitones);
+  fineTuneEl.value = String(payload.fineTuneCents);
+  semitonesValueEl.textContent = String(payload.semitones);
+  fineTuneValueEl.textContent = String(payload.fineTuneCents);
+  transpositionEl.textContent = formatTransposition({
+    semitones: payload.semitones,
+    fineTuneCents: payload.fineTuneCents,
+  });
+  syncingFromState = false;
+}
+
+function renderState(payload: PlayerStatePayload): void {
+  connectionEl.textContent =
+    payload.statusMessage && payload.connection === 'pitch_unavailable'
+      ? payload.statusMessage
+      : CONNECTION_LABELS[payload.connection] ?? payload.connection;
+
+  if (payload.video?.title) {
+    videoMetaEl.hidden = false;
+    videoTitleEl.textContent = payload.video.title;
+    videoChannelEl.textContent = payload.video.channel;
+  } else {
+    videoMetaEl.hidden = true;
+  }
+
+  pitchControlsEl.hidden = payload.connection === 'idle';
+  tabCaptureSectionEl.hidden = payload.connection !== 'pitch_unavailable';
+
+  syncControlsFromState(payload);
+
+  if (payload.connection === 'connected_direct') {
+    statusMessageEl.hidden = false;
+    statusMessageEl.textContent =
+      currentPitchSemitones(payload) === 0 ? 'Original pitch.' : 'Pitch shift is live.';
+  } else if (payload.connection === 'needs_playback') {
+    statusMessageEl.hidden = false;
+    statusMessageEl.textContent = 'Press Play, then adjust sliders.';
+  } else if (payload.connection === 'pitch_unavailable') {
+    statusMessageEl.hidden = false;
+    statusMessageEl.textContent = 'Refresh the page if pitch controls stay stuck.';
+  } else {
+    statusMessageEl.hidden = true;
+  }
+
+  resetBtn.disabled =
+    payload.semitones === 0 && payload.fineTuneCents === 0 && !payload.pitchActive;
+}
+
+function currentPitchSemitones(payload: PlayerStatePayload): number {
+  return payload.semitones + payload.fineTuneCents / 100;
+}
+
 async function refreshState(): Promise<void> {
   try {
     const tab = await queryActiveTab();
 
     if (!isYouTubeWatchUrl(tab.url)) {
       connectionEl.textContent = 'Open a YouTube watch or Shorts page.';
-      metaEl.hidden = true;
+      videoMetaEl.hidden = true;
+      pitchControlsEl.hidden = true;
+      tabCaptureSectionEl.hidden = true;
       return;
     }
 
     const response = await sendTabMessage(tab.id!, { type: 'GET_STATE' } satisfies Message);
-
     if (response?.type === 'STATE') {
       renderState(response.payload);
       return;
     }
 
-    connectionEl.textContent = 'Could not connect — reload the extension, then refresh YouTube.';
+    connectionEl.textContent = 'Could not connect — refresh the YouTube tab.';
   } catch {
-    connectionEl.textContent = 'Could not connect — reload the extension, then refresh YouTube.';
+    connectionEl.textContent = 'Could not connect — refresh the YouTube tab.';
   }
 }
 
-function readSemitones(): number {
-  return Number(semitonesEl.value || 0);
+async function applyPitchFromControls(): Promise<void> {
+  if (syncingFromState) {
+    return;
+  }
+
+  const tab = await queryActiveTab();
+  if (!isYouTubeWatchUrl(tab.url)) {
+    return;
+  }
+
+  const semitones = Number(semitonesEl.value);
+  const fineTuneCents = Number(fineTuneEl.value);
+  semitonesValueEl.textContent = String(semitones);
+  fineTuneValueEl.textContent = String(fineTuneCents);
+  transpositionEl.textContent = formatTransposition({ semitones, fineTuneCents });
+
+  const response = await sendTabMessage(tab.id!, {
+    type: 'SET_PITCH',
+    payload: { semitones, fineTuneCents },
+  } satisfies Message);
+
+  if (response?.type === 'PITCH_RESULT' && !response.payload.ok) {
+    statusMessageEl.hidden = false;
+    statusMessageEl.textContent = response.payload.message;
+  }
+
+  await refreshState();
 }
 
-document.querySelector<HTMLButtonElement>('#run-media-spike')!.addEventListener('click', () => {
+function scheduleApplyPitch(): void {
+  window.clearTimeout(applyTimer);
+  applyTimer = window.setTimeout(() => {
+    void applyPitchFromControls();
+  }, 120);
+}
+
+async function init(): Promise<void> {
+  globalSettings = await loadGlobalSettings();
+  updateSliderLimits();
+  await refreshState();
+}
+
+semitonesEl.addEventListener('input', scheduleApplyPitch);
+fineTuneEl.addEventListener('input', scheduleApplyPitch);
+
+resetBtn.addEventListener('click', () => {
   void (async () => {
-    try {
-      const tab = await queryActiveTab();
-      if (!isYouTubeWatchUrl(tab.url)) {
-        spikeEl.textContent = 'Open a playing YouTube video first.';
-        return;
-      }
-
-      const response = await sendTabMessage(tab.id!, {
-        type: 'RUN_MEDIA_SPIKE',
-        payload: { semitones: readSemitones() },
-      } satisfies Message);
-
-      if (response?.type === 'SPIKE_RESULT') {
-        spikeEl.textContent = JSON.stringify(response.payload, null, 2);
-        await refreshState();
-        return;
-      }
-
-      spikeEl.textContent = 'Could not reach YouTube tab. Refresh the video page and press Play.';
-    } catch (error) {
-      spikeEl.textContent = `Error: ${error instanceof Error ? error.message : String(error)}`;
-    }
+    const tab = await queryActiveTab();
+    await sendTabMessage(tab.id!, { type: 'RESET_PITCH' } satisfies Message);
+    await refreshState();
   })();
 });
 
-document.querySelector<HTMLButtonElement>('#run-tab-spike')!.addEventListener('click', () => {
+tabCaptureBtn.addEventListener('click', () => {
   void (async () => {
-    try {
-      const tab = await queryActiveTab();
-      const response = (await chrome.runtime.sendMessage({
-        type: 'RUN_TAB_CAPTURE_SPIKE',
-        payload: { semitones: readSemitones(), tabId: tab.id! },
-      } satisfies Message)) as Message | undefined;
+    const tab = await queryActiveTab();
+    const semitones = Number(semitonesEl.value);
+    const fineTuneCents = Number(fineTuneEl.value);
 
-      if (response?.type === 'SPIKE_RESULT') {
-        spikeEl.textContent = JSON.stringify(response.payload, null, 2);
-      }
-    } catch (error) {
-      spikeEl.textContent = `Error: ${error instanceof Error ? error.message : String(error)}`;
+    const response = (await chrome.runtime.sendMessage({
+      type: 'ENABLE_TAB_CAPTURE',
+      payload: { semitones, fineTuneCents, tabId: tab.id! },
+    } satisfies Message)) as Message | undefined;
+
+    if (response?.type === 'SPIKE_RESULT') {
+      statusMessageEl.hidden = false;
+      statusMessageEl.textContent = response.payload.message;
+      tabCaptureSectionEl.hidden = response.payload.ok;
     }
+
+    await refreshState();
   })();
 });
 
-void refreshState();
+void init();

@@ -12,7 +12,7 @@ const YOUTUBE_MATCHES = [
 
 export default defineManifest((env) => ({
   manifest_version: 3,
-  name: env.mode === 'development' ? `[DEV] ${name}` : name,
+  name: env.mode === 'development' ? '[DEV] Music Scale Changer' : 'Music Scale Changer',
   version,
   version_name: version,
   description,

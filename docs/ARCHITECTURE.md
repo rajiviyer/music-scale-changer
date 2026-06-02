@@ -5,7 +5,7 @@
 This document captures Phase 0 spike results, technology choices, and the target architecture for Phase 1+.
 
 **Date:** 2026-06-02  
-**Status:** Phase 0 complete (pending manual YouTube validation in Chrome)
+**Status:** Phase 1–2 in progress (production pitch UI + settings)
 
 ---
 

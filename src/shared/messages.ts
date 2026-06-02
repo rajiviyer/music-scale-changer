@@ -13,6 +13,17 @@ export interface VideoMetadata {
   durationSec: number;
 }
 
+export interface PlayerStatePayload {
+  connection: ConnectionState;
+  video?: VideoMetadata;
+  semitones: number;
+  fineTuneCents: number;
+  pitchActive: boolean;
+  audioMode: 'none' | 'direct' | 'tab_capture';
+  statusMessage?: string;
+}
+
+/** @deprecated Phase 0 spike type — kept for tab capture responses */
 export interface SpikeResult {
   ok: boolean;
   method: 'media_element' | 'tab_capture';
@@ -25,16 +36,23 @@ export type Message =
   | { type: 'PONG'; payload: { ok: true } }
   | { type: 'ENSURE_CONTENT_SCRIPT'; payload: { tabId: number } }
   | { type: 'GET_STATE' }
-  | { type: 'STATE'; payload: { connection: ConnectionState; video?: VideoMetadata; spike?: SpikeResult } }
-  | { type: 'RUN_MEDIA_SPIKE'; payload: { semitones: number } }
+  | { type: 'STATE'; payload: PlayerStatePayload }
+  | { type: 'SET_PITCH'; payload: { semitones: number; fineTuneCents?: number } }
+  | { type: 'RESET_PITCH' }
+  | { type: 'MUTE_PAGE_AUDIO'; payload: { muted: boolean } }
+  | { type: 'ENABLE_TAB_CAPTURE'; payload: { semitones: number; fineTuneCents: number; tabId: number } }
   | { type: 'RUN_TAB_CAPTURE_SPIKE'; payload: { semitones: number; tabId: number } }
   | { type: 'PROCESS_TAB_CAPTURE'; payload: { semitones: number; streamId: string } }
+  | { type: 'PITCH_RESULT'; payload: { ok: boolean; message: string } }
   | { type: 'SPIKE_RESULT'; payload: SpikeResult }
   | { type: 'SET_SEMITONES'; payload: { semitones: number } }
   | { type: 'OPEN_OFFSCREEN' };
 
-export function sendMessage<T extends Message['type']>(
-  message: Extract<Message, { type: T }>,
-): Promise<Extract<Message, { type: T }> extends { payload: infer P } ? P : void> {
-  return chrome.runtime.sendMessage(message).then((response) => response?.payload);
-}
+export const CONNECTION_LABELS: Record<ConnectionState, string> = {
+  idle: 'Waiting for YouTube player…',
+  needs_playback: 'Press Play on the video to start',
+  connected_direct: 'Connected — pitch shift active',
+  connected_tab_capture: 'Connected via tab capture',
+  pitch_unavailable: 'Direct hook unavailable — try tab capture',
+  error: 'Something went wrong',
+};

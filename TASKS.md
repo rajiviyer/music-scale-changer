@@ -117,33 +117,33 @@ _(Manual: load `dist/` in Chrome and run popup spikes on a playing YouTube video
 
 ### 1.1 Chrome extension scaffold
 
-- [ ] **1.1.1** Create MV3 manifest (name, version, icons, action popup)
-- [ ] **1.1.2** Service worker: message routing, connection state machine
-- [ ] **1.1.3** Popup UI skeleton (connected / disconnected / error states)
-- [ ] **1.1.4** Content script: inject only on `youtube.com/watch*` and `youtube.com/shorts/*`
-- [ ] **1.1.5** Detect YouTube SPA navigation (`yt-navigate-finish`) and re-bind player
+- [x] **1.1.1** Create MV3 manifest (name, version, icons, action popup)
+- [x] **1.1.2** Service worker: message routing, connection state machine
+- [x] **1.1.3** Popup UI skeleton (connected / disconnected / error states)
+- [x] **1.1.4** Content script: inject only on `youtube.com/watch*` and `youtube.com/shorts/*`
+- [x] **1.1.5** Detect YouTube SPA navigation (`yt-navigate-finish`) and re-bind player
 
 ### 1.2 Media element connection (Transpose-style primary path)
 
-- [ ] **1.2.1** Locate YouTube player `<video>` element reliably (handle DOM changes)
-- [ ] **1.2.2** Wait for user playback before connecting (match Transpose “Start playback” UX)
-- [ ] **1.2.3** Extract metadata: video ID, title, channel, duration
-- [ ] **1.2.4** Report connection status to popup (`connected`, `no_media`, `needs_playback`)
-- [ ] **1.2.5** Handle player teardown on navigation / ad transitions
+- [x] **1.2.1** Locate YouTube player `<video>` element reliably (handle DOM changes)
+- [x] **1.2.2** Wait for user playback before connecting (match Transpose “Start playback” UX)
+- [x] **1.2.3** Extract metadata: video ID, title, channel, duration
+- [x] **1.2.4** Report connection status to popup (`connected`, `no_media`, `needs_playback`)
+- [x] **1.2.5** Handle player teardown on navigation / ad transitions
 
 ### 1.3 Tab capture fallback
 
-- [ ] **1.3.1** Detect when direct media hook fails → show “Use tab capture” CTA
-- [ ] **1.3.2** Implement `chrome.tabCapture` flow with user permission prompt
-- [ ] **1.3.3** Route tab audio through same processing graph as direct path
-- [ ] **1.3.4** Mute original tab audio when tab capture active (avoid double audio)
-- [ ] **1.3.5** Document A/V desync warning in UI for tab capture mode
+- [x] **1.3.1** Detect when direct media hook fails → show “Use tab capture” CTA
+- [x] **1.3.2** Implement `chrome.tabCapture` flow with user permission prompt
+- [x] **1.3.3** Route tab audio through same processing graph as direct path
+- [x] **1.3.4** Mute original tab audio when tab capture active (avoid double audio)
+- [x] **1.3.5** Document A/V desync warning in UI for tab capture mode
 
 ### 1.4 Settings & persistence
 
-- [ ] **1.4.1** `chrome.storage.local`: per-video settings (video ID → semitones, fine-tune, target key)
+- [x] **1.4.1** `chrome.storage.local`: per-video settings (video ID → semitones, fine-tune, target key)
 - [ ] **1.4.2** Global settings: extended range (±36), default reference tuning (A4 = 440 Hz)
-- [ ] **1.4.3** Auto Save on change; Auto Reset on new video (toggleable, Transpose-style)
+- [x] **1.4.3** Auto Save on change; Auto Reset on new video (toggleable, Transpose-style)
 
 **Exit criteria:** Extension connects to playing YouTube video; popup shows video title and connection state; tab capture fallback works.
 
@@ -154,17 +154,17 @@ _(Manual: load `dist/` in Chrome and run popup spikes on a playing YouTube video
 ### 2.1 Web Audio processing graph
 
 - [ ] **2.1.1** Offscreen document for audio context (avoid service worker limitations)
-- [ ] **2.1.2** Build graph: `MediaElementSource | TabCapture → PitchShifter → Destination`
-- [ ] **2.1.3** Preserve YouTube player controls (play/pause/seek still work)
-- [ ] **2.1.4** Handle seek: flush pitch shifter buffers on `seeked` event
+- [x] **2.1.2** Build graph: `MediaElementSource | TabCapture → PitchShifter → Destination`
+- [x] **2.1.3** Preserve YouTube player controls (play/pause/seek still work)
+- [x] **2.1.4** Handle seek: flush pitch shifter buffers on `seeked` event
 - [ ] **2.1.5** Handle sample rate changes / suspend-resume on tab backgrounding
 
 ### 2.2 Pitch control UI
 
-- [ ] **2.2.1** Semitone slider ±12 (extend to ±36 in settings)
-- [ ] **2.2.2** Fine-tune control (cents or Hz offset from A4)
-- [ ] **2.2.3** Reset to original pitch button
-- [ ] **2.2.4** Display current transposition (`+3 st`, `-5 st`)
+- [x] **2.2.1** Semitone slider ±12 (extend to ±36 in settings)
+- [x] **2.2.2** Fine-tune control (cents or Hz offset from A4)
+- [x] **2.2.3** Reset to original pitch button
+- [x] **2.2.4** Display current transposition (`+3 st`, `-5 st`)
 - [ ] **2.2.5** Keyboard shortcuts (optional): `,` / `.` for ±1 semitone
 
 ### 2.3 Audio quality & performance
@@ -350,7 +350,7 @@ _(Manual: load `dist/` in Chrome and run popup spikes on a playing YouTube video
 | Date | Update |
 |------|--------|
 | 2026-06-02 | Task document created. Requirements locked. Research notes from Transpose/KeyPitch/Tonika incorporated. |
-| 2026-06-02 | **Phase 0 complete.** pnpm + Vite 6 + CRXJS scaffold; spike UI; ARCHITECTURE/PERMISSIONS/PRIVACY docs; build → `dist/`. |
+| 2026-06-02 | **Phase 1–2 started.** Production popup (sliders, reset), per-video storage, tab capture CTA. |
 
 ---
 

@@ -1,4 +1,5 @@
 import type { Message, SpikeResult } from '../shared/messages';
+import { effectivePitchSemitones } from '../shared/storage';
 import { ensureYouTubeContentScript, isYouTubeWatchUrl } from '../shared/content-script';
 
 const OFFSCREEN_URL = 'src/offscreen/offscreen.html';
@@ -31,27 +32,42 @@ async function getTabCaptureStreamId(tabId: number): Promise<string> {
   });
 }
 
-async function runTabCaptureSpike(semitones: number, tabId: number): Promise<SpikeResult> {
+async function muteTabAudio(tabId: number, muted: boolean): Promise<void> {
+  try {
+    await chrome.tabs.sendMessage(tabId, { type: 'MUTE_PAGE_AUDIO', payload: { muted } } satisfies Message);
+  } catch {
+    // Tab may not have content script yet.
+  }
+}
+
+async function runTabCapture(
+  semitones: number,
+  fineTuneCents: number,
+  tabId: number,
+): Promise<SpikeResult> {
   await ensureOffscreenDocument();
+  await muteTabAudio(tabId, true);
+
+  const pitchSemitones = effectivePitchSemitones({ semitones, fineTuneCents });
   const streamId = await getTabCaptureStreamId(tabId);
 
   const response = (await chrome.runtime.sendMessage({
     type: 'PROCESS_TAB_CAPTURE',
-    payload: { semitones, streamId },
+    payload: { semitones: pitchSemitones, streamId },
   } satisfies Message)) as Message | undefined;
 
   if (response?.type === 'SPIKE_RESULT') {
     return response.payload;
   }
 
+  await muteTabAudio(tabId, false);
   return {
     ok: false,
     method: 'tab_capture',
-    message: 'Offscreen document did not acknowledge tab capture processing.',
+    message: 'Tab capture processing failed.',
   };
 }
 
-/** Inject content script when YouTube SPA navigation skipped declarative injection. */
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status !== 'complete' || !isYouTubeWatchUrl(tab.url)) {
     return;
@@ -67,8 +83,13 @@ chrome.runtime.onMessage.addListener((message: Message, _sender, sendResponse) =
     return true;
   }
 
-  if (message.type === 'RUN_TAB_CAPTURE_SPIKE') {
-    void runTabCaptureSpike(message.payload.semitones, message.payload.tabId).then((payload) => {
+  if (message.type === 'ENABLE_TAB_CAPTURE' || message.type === 'RUN_TAB_CAPTURE_SPIKE') {
+    const { tabId } = message.payload;
+    const semitones = message.payload.semitones;
+    const fineTuneCents =
+      message.type === 'ENABLE_TAB_CAPTURE' ? message.payload.fineTuneCents : 0;
+
+    void runTabCapture(semitones, fineTuneCents, tabId).then((payload) => {
       sendResponse({ type: 'SPIKE_RESULT', payload });
     });
     return true;

@@ -10,31 +10,41 @@
     <main class="popup">
       <header>
         <h1>Music Scale Changer</h1>
-        <p class="subtitle">Phase 0 — feasibility spikes</p>
+        <p id="connection-state" class="connection">Loading…</p>
       </header>
 
-      <section id="status" class="card">
-        <h2>Connection</h2>
-        <p id="connection-state">Loading…</p>
-        <dl id="video-meta" hidden></dl>
+      <section id="video-meta" class="card video-meta" hidden>
+        <p id="video-title" class="video-title"></p>
+        <p id="video-channel" class="video-channel"></p>
       </section>
 
-      <section class="card">
-        <h2>Pitch spike</h2>
-        <label>
-          Semitones
-          <input id="semitones" type="number" min="-12" max="12" value="2" />
-        </label>
-        <div class="actions">
-          <button id="run-media-spike" type="button">Test media element hook</button>
-          <button id="run-tab-spike" type="button">Test tab capture fallback</button>
+      <section class="card controls" id="pitch-controls" hidden>
+        <div class="transposition-row">
+          <span class="label">Transposition</span>
+          <output id="transposition-label" for="semitones fine-tune">Original pitch</output>
         </div>
-        <pre id="spike-result" class="log">Run a spike on a playing YouTube video.</pre>
+
+        <label class="control">
+          <span>Semitones <output id="semitones-value" for="semitones">0</output></span>
+          <input id="semitones" type="range" min="-12" max="12" step="1" value="0" />
+        </label>
+
+        <label class="control">
+          <span>Fine tune (¢) <output id="fine-tune-value" for="fine-tune">0</output></span>
+          <input id="fine-tune" type="range" min="-50" max="50" step="1" value="0" />
+        </label>
+
+        <div class="actions">
+          <button id="reset-pitch" type="button">Reset pitch</button>
+        </div>
+
+        <p id="status-message" class="status-message" hidden></p>
       </section>
 
-      <footer>
-        <p>Load unpacked from <code>dist/</code> after <code>pnpm dev</code> or <code>pnpm build</code>.</p>
-      </footer>
+      <section id="tab-capture-section" class="card warning" hidden>
+        <p>Direct player hook failed. Tab capture may desync audio from video.</p>
+        <button id="enable-tab-capture" type="button">Use tab capture</button>
+      </section>
     </main>
     <script type="module" src="./popup.ts"></script>
   </body>

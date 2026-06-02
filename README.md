@@ -4,7 +4,7 @@ Chrome extension (MV3) that **detects musical key**, **transposes YouTube audio 
 
 ## Status
 
-**Phase 0 complete** — project scaffold, feasibility spikes, architecture decisions. See [TASKS.md](./TASKS.md) and [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
+**Phase 1–2 in progress** — production pitch controls (slider, fine tune, reset, per-video save). See [TASKS.md](./TASKS.md).
 
 ## Prerequisites
 
