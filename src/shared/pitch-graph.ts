@@ -7,6 +7,14 @@ export interface PitchGraphOptions {
   onLatency?: (ms: number) => void;
 }
 
+export interface SetPitchOptions {
+  /** Skip ramp — use after seek or AudioContext resume. */
+  immediate?: boolean;
+}
+
+/** Semitone ramp duration for slider changes (reduces clicks/glitches). */
+export const PITCH_RAMP_SECONDS = 0.1;
+
 let registeredContext: AudioContext | null = null;
 
 async function ensureRegistered(context: AudioContext): Promise<void> {
@@ -26,7 +34,7 @@ export async function createPitchGraph(
   options: PitchGraphOptions = {},
 ): Promise<{
   output: SoundTouchNode;
-  setSemitones: (semitones: number) => void;
+  setSemitones: (semitones: number, options?: SetPitchOptions) => void;
   dispose: () => void;
 }> {
   const startedAt = performance.now();
@@ -43,8 +51,18 @@ export async function createPitchGraph(
 
   return {
     output: shifter,
-    setSemitones(next) {
-      shifter.pitchSemitones.value = next;
+    setSemitones(next, options) {
+      const param = shifter.pitchSemitones;
+      const now = audioContext.currentTime;
+      param.cancelScheduledValues(now);
+
+      if (options?.immediate) {
+        param.setValueAtTime(next, now);
+        return;
+      }
+
+      param.setValueAtTime(param.value, now);
+      param.linearRampToValueAtTime(next, now + PITCH_RAMP_SECONDS);
     },
     dispose() {
       try {

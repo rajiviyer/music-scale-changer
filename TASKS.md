@@ -157,7 +157,7 @@ _(Manual: load `dist/` in Chrome and run popup spikes on a playing YouTube video
 - [x] **2.1.2** Build graph: `MediaElementSource | TabCapture → PitchShifter → Destination`
 - [x] **2.1.3** Preserve YouTube player controls (play/pause/seek still work)
 - [x] **2.1.4** Handle seek: flush pitch shifter buffers on `seeked` event
-- [ ] **2.1.5** Handle sample rate changes / suspend-resume on tab backgrounding
+- [x] **2.1.5** Handle sample rate changes / suspend-resume on tab backgrounding
 
 ### 2.2 Pitch control UI
 
@@ -170,7 +170,7 @@ _(Manual: load `dist/` in Chrome and run popup spikes on a playing YouTube video
 ### 2.3 Audio quality & performance
 
 - [ ] **2.3.1** Benchmark latency on mid-range hardware; document expected delay
-- [ ] **2.3.2** Mitigate clicks/glitches on parameter changes (ramp semitones)
+- [x] **2.3.2** Mitigate clicks/glitches on parameter changes (ramp semitones)
 - [ ] **2.3.3** Optional “Low latency” mode toggle (quality tradeoff)
 - [ ] **2.3.4** CPU guard: warn if device struggles (drop quality preset)
 

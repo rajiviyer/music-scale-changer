@@ -29,9 +29,15 @@ const state = {
 };
 
 let globalSettings: GlobalSettings | null = null;
-let activeGraph: { dispose: () => void; setSemitones: (n: number) => void } | null = null;
+let activeGraph: {
+  dispose: () => void;
+  setSemitones: (n: number, options?: { immediate?: boolean }) => void;
+} | null = null;
 let audioContext: AudioContext | null = null;
 let mediaSource: MediaElementAudioSourceNode | null = null;
+let analysisSource: MediaStreamAudioSourceNode | null = null;
+let analysisStream: MediaStream | null = null;
+let analysisVideo: HTMLVideoElement | null = null;
 let boundVideo: HTMLVideoElement | null = null;
 let observedVideo: HTMLVideoElement | null = null;
 let keyAnalyzer: KeyAnalyzer | null = null;
@@ -39,6 +45,65 @@ let pitchApplyQueue: Promise<{ ok: boolean; message: string }> = Promise.resolve
   ok: true,
   message: '',
 });
+let lifecycleHandlersBound = false;
+
+async function resumeAudioContext(): Promise<void> {
+  if (!audioContext || audioContext.state === 'closed') {
+    return;
+  }
+  if (audioContext.state === 'suspended') {
+    await audioContext.resume();
+  }
+}
+
+async function resumeAudioPipeline(): Promise<void> {
+  await resumeAudioContext();
+
+  if (activeGraph) {
+    activeGraph.setSemitones(currentPitchSemitones(), { immediate: true });
+  }
+
+  if (keyDetectionEnabled && getKeyAnalysisSource() && audioContext) {
+    startKeyAnalyzer();
+  }
+}
+
+function getKeyAnalysisSource(): AudioNode | null {
+  return mediaSource ?? analysisSource;
+}
+
+function setupDocumentLifecycle(): void {
+  if (lifecycleHandlersBound) {
+    return;
+  }
+  lifecycleHandlersBound = true;
+
+  document.addEventListener('visibilitychange', () => {
+    void handleVisibilityChange();
+  });
+
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted && activated) {
+      void resumeAudioPipeline();
+    }
+  });
+}
+
+async function handleVisibilityChange(): Promise<void> {
+  if (!audioContext || audioContext.state === 'closed') {
+    return;
+  }
+
+  if (document.hidden) {
+    stopKeyAnalyzer();
+    if (audioContext.state === 'running') {
+      await audioContext.suspend();
+    }
+    return;
+  }
+
+  await resumeAudioPipeline();
+}
 
 function getVideoElement(): HTMLVideoElement | null {
   return document.querySelector('video.html5-main-video') ?? document.querySelector('video');
@@ -122,18 +187,75 @@ function resetKeyAnalyzer(): void {
 }
 
 function startKeyAnalyzer(): void {
-  if (!keyDetectionEnabled || !audioContext || !mediaSource) {
+  const source = getKeyAnalysisSource();
+  if (!keyDetectionEnabled || !audioContext || !source) {
     return;
   }
   keyAnalyzer ??= new KeyAnalyzer();
   if (state.targetKey) {
     keyAnalyzer.setTargetKey(state.targetKey);
   }
-  keyAnalyzer.start(audioContext, mediaSource);
+  keyAnalyzer.start(audioContext, source);
+}
+
+function teardownAnalysisTap(): void {
+  try {
+    analysisSource?.disconnect();
+  } catch {
+    // ignore
+  }
+  analysisSource = null;
+  analysisStream?.getTracks().forEach((track) => track.stop());
+  analysisStream = null;
+  analysisVideo = null;
+}
+
+async function ensureSharedAudioContext(): Promise<AudioContext> {
+  if (!audioContext || audioContext.state === 'closed') {
+    audioContext = new AudioContext();
+    audioContext.addEventListener('statechange', () => {
+      if (
+        !document.hidden &&
+        audioContext?.state === 'suspended' &&
+        boundVideo &&
+        !boundVideo.paused
+      ) {
+        void resumeAudioPipeline();
+      }
+    });
+  }
+  await resumeAudioContext();
+  return audioContext;
+}
+
+async function ensureKeyDetectionTap(video: HTMLVideoElement): Promise<void> {
+  if (activeGraph) {
+    startKeyAnalyzer();
+    return;
+  }
+
+  if (analysisVideo === video && analysisSource) {
+    startKeyAnalyzer();
+    return;
+  }
+
+  teardownAnalysisTap();
+
+  const captureStream = (video as HTMLVideoElement & { captureStream?: () => MediaStream }).captureStream;
+  if (!captureStream) {
+    throw new Error('Key detection requires captureStream support.');
+  }
+
+  const context = await ensureSharedAudioContext();
+  analysisStream = captureStream.call(video);
+  analysisSource = context.createMediaStreamSource(analysisStream);
+  analysisVideo = video;
+  startKeyAnalyzer();
 }
 
 function teardownAudioGraph(): void {
-  resetKeyAnalyzer();
+  stopKeyAnalyzer();
+  teardownAnalysisTap();
 
   try {
     activeGraph?.dispose();
@@ -205,28 +327,57 @@ async function loadPitchForCurrentVideo(): Promise<void> {
 
 async function ensureAudioGraph(video: HTMLVideoElement, pitchSemitones: number): Promise<void> {
   if (boundVideo === video && activeGraph && audioContext && audioContext.state !== 'closed') {
+    await resumeAudioContext();
     activeGraph.setSemitones(pitchSemitones);
+    if (keyDetectionEnabled) {
+      startKeyAnalyzer();
+    }
     return;
   }
+
+  teardownAnalysisTap();
 
   if (boundVideo && boundVideo !== video) {
     teardownAudioGraph();
   }
 
-  audioContext = new AudioContext();
-  if (audioContext.state === 'suspended') {
-    await audioContext.resume();
-  }
+  const context = await ensureSharedAudioContext();
 
-  mediaSource = audioContext.createMediaElementSource(video);
+  mediaSource = context.createMediaElementSource(video);
   boundVideo = video;
 
   const { createPitchGraph } = await import('../shared/pitch-graph');
-  activeGraph = await createPitchGraph(mediaSource, audioContext, {
+  activeGraph = await createPitchGraph(mediaSource, context, {
     semitones: pitchSemitones,
   });
 
-  startKeyAnalyzer();
+  if (keyDetectionEnabled) {
+    startKeyAnalyzer();
+  }
+}
+
+async function syncAudioPipeline(video: HTMLVideoElement): Promise<void> {
+  const pitchSemitones = currentPitchSemitones();
+
+  if (pitchSemitones !== 0 || activeGraph) {
+    await ensureAudioGraph(video, pitchSemitones);
+    state.pitchActive = pitchSemitones !== 0;
+    state.audioMode = 'direct';
+    updateConnection('connected_direct');
+    return;
+  }
+
+  if (keyDetectionEnabled) {
+    await ensureKeyDetectionTap(video);
+    state.pitchActive = false;
+    state.audioMode = 'none';
+    updateConnection('connected_direct');
+    return;
+  }
+
+  state.pitchActive = false;
+  state.audioMode = 'none';
+  updateConnection('needs_playback');
 }
 
 async function handlePlayback(video: HTMLVideoElement): Promise<void> {
@@ -238,13 +389,9 @@ async function handlePlayback(video: HTMLVideoElement): Promise<void> {
   }
 
   await loadPitchForCurrentVideo();
-  const pitchSemitones = currentPitchSemitones();
 
   try {
-    await ensureAudioGraph(video, pitchSemitones);
-    state.pitchActive = pitchSemitones !== 0;
-    state.audioMode = 'direct';
-    updateConnection('connected_direct');
+    await syncAudioPipeline(video);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     updateConnection('pitch_unavailable', message);
@@ -279,10 +426,7 @@ async function applyPitchInternal(): Promise<{ ok: boolean; message: string }> {
       teardownAudioGraph();
     }
 
-    await ensureAudioGraph(video, pitchSemitones);
-    state.pitchActive = pitchSemitones !== 0;
-    state.audioMode = 'direct';
-    updateConnection('connected_direct');
+    await syncAudioPipeline(video);
     await persistPitch();
     return {
       ok: true,
@@ -293,6 +437,7 @@ async function applyPitchInternal(): Promise<{ ok: boolean; message: string }> {
 
     if (activeGraph && boundVideo === video) {
       try {
+        await resumeAudioContext();
         activeGraph.setSemitones(pitchSemitones);
         state.pitchActive = pitchSemitones !== 0;
         state.audioMode = 'direct';
@@ -373,23 +518,11 @@ function bindVideoEvents(video: HTMLVideoElement): void {
 
   video.addEventListener('seeked', () => {
     if (activeGraph) {
-      activeGraph.setSemitones(currentPitchSemitones());
+      activeGraph.setSemitones(currentPitchSemitones(), { immediate: true });
     }
     if (keyDetectionEnabled) {
       stopKeyAnalyzer();
       startKeyAnalyzer();
-    }
-  });
-
-  document.addEventListener('visibilitychange', () => {
-    if (!audioContext) {
-      return;
-    }
-    if (document.hidden) {
-      stopKeyAnalyzer();
-    } else if (mediaSource && keyDetectionEnabled) {
-      startKeyAnalyzer();
-      void audioContext.resume();
     }
   });
 }
@@ -477,6 +610,7 @@ export async function activate(): Promise<void> {
   }
 
   activated = true;
+  setupDocumentLifecycle();
   void ensureGlobalSettings();
   watchForVideo();
   await loadPitchForCurrentVideo();
@@ -514,8 +648,16 @@ export function disableKeyDetection(): void {
   keyDetectionEnabled = false;
   stopKeyAnalyzer();
 
-  if (currentPitchSemitones() === 0 && activeGraph) {
-    teardownAudioGraph();
+  if (currentPitchSemitones() === 0) {
+    if (activeGraph) {
+      teardownAudioGraph();
+    } else {
+      teardownAnalysisTap();
+      if (audioContext) {
+        void audioContext.close();
+        audioContext = null;
+      }
+    }
     updateConnection(activated ? 'needs_playback' : 'idle');
   }
 }
