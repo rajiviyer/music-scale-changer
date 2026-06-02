@@ -13,6 +13,16 @@ export interface VideoMetadata {
   durationSec: number;
 }
 
+export type KeyDetectionStatus = 'idle' | 'analyzing' | 'ready' | 'low_confidence';
+
+export interface KeyDetectionPayload {
+  status: KeyDetectionStatus;
+  detectedKey?: string;
+  confidence: number;
+  targetKey?: string;
+  manualKey?: string;
+}
+
 export interface PlayerStatePayload {
   connection: ConnectionState;
   video?: VideoMetadata;
@@ -21,6 +31,7 @@ export interface PlayerStatePayload {
   pitchActive: boolean;
   audioMode: 'none' | 'direct' | 'tab_capture';
   statusMessage?: string;
+  keyDetection: KeyDetectionPayload;
 }
 
 /** @deprecated Phase 0 spike type — kept for tab capture responses */
@@ -46,7 +57,15 @@ export type Message =
   | { type: 'PITCH_RESULT'; payload: { ok: boolean; message: string } }
   | { type: 'SPIKE_RESULT'; payload: SpikeResult }
   | { type: 'SET_SEMITONES'; payload: { semitones: number } }
-  | { type: 'OPEN_OFFSCREEN' };
+  | { type: 'GLOBAL_SETTINGS_UPDATED'; payload: Record<string, never> }
+  | { type: 'SET_TARGET_KEY'; payload: { targetKey: string | null } }
+  | { type: 'SET_MANUAL_KEY'; payload: { manualKey: string | null } }
+  | { type: 'APPLY_TARGET_KEY' }
+  | { type: 'OPEN_OFFSCREEN' }
+  | { type: 'ACTIVATE' }
+  | { type: 'DEACTIVATE'; payload: { releaseUi?: boolean } }
+  | { type: 'ENABLE_KEY_DETECTION' }
+  | { type: 'DISABLE_KEY_DETECTION' };
 
 export const CONNECTION_LABELS: Record<ConnectionState, string> = {
   idle: 'Waiting for YouTube player…',
@@ -55,4 +74,9 @@ export const CONNECTION_LABELS: Record<ConnectionState, string> = {
   connected_tab_capture: 'Connected via tab capture',
   pitch_unavailable: 'Direct hook unavailable — try tab capture',
   error: 'Something went wrong',
+};
+
+export const EMPTY_KEY_DETECTION: KeyDetectionPayload = {
+  status: 'idle',
+  confidence: 0,
 };

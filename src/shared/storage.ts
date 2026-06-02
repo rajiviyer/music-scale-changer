@@ -9,6 +9,7 @@ export interface GlobalSettings {
 export interface VideoSettings {
   semitones: number;
   fineTuneCents: number;
+  targetKey?: string;
 }
 
 export interface PlayerState {
@@ -101,8 +102,16 @@ export function clampFineTuneCents(value: number): number {
   return Math.max(-50, Math.min(50, Math.round(value)));
 }
 
-export function effectivePitchSemitones(settings: VideoSettings): number {
-  return settings.semitones + settings.fineTuneCents / 100;
+export function referenceA4Cents(referenceA4: number): number {
+  if (referenceA4 <= 0) {
+    return 0;
+  }
+  return (1200 * Math.log2(referenceA4 / 440));
+}
+
+export function effectivePitchSemitones(settings: VideoSettings, global?: GlobalSettings): number {
+  const refCents = global ? referenceA4Cents(global.referenceA4) : 0;
+  return settings.semitones + (settings.fineTuneCents + refCents) / 100;
 }
 
 export function formatTransposition(settings: VideoSettings): string {

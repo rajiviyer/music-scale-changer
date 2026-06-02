@@ -1,7 +1,8 @@
-import type { Message, PlayerStatePayload } from '../shared/messages';
+import type { KeyDetectionPayload, Message, PlayerStatePayload } from '../shared/messages';
 import { CONNECTION_LABELS } from '../shared/messages';
 import { isYouTubeWatchUrl } from '../shared/content-script';
 import {
+  DEFAULT_GLOBAL_SETTINGS,
   formatTransposition,
   getMaxSemitones,
   loadGlobalSettings,
@@ -13,6 +14,7 @@ const videoMetaEl = document.querySelector<HTMLElement>('#video-meta')!;
 const videoTitleEl = document.querySelector<HTMLParagraphElement>('#video-title')!;
 const videoChannelEl = document.querySelector<HTMLParagraphElement>('#video-channel')!;
 const pitchControlsEl = document.querySelector<HTMLElement>('#pitch-controls')!;
+const keySectionEl = document.querySelector<HTMLElement>('#key-section')!;
 const tabCaptureSectionEl = document.querySelector<HTMLElement>('#tab-capture-section')!;
 const transpositionEl = document.querySelector<HTMLOutputElement>('#transposition-label')!;
 const semitonesEl = document.querySelector<HTMLInputElement>('#semitones')!;
@@ -20,12 +22,27 @@ const semitonesValueEl = document.querySelector<HTMLOutputElement>('#semitones-v
 const fineTuneEl = document.querySelector<HTMLInputElement>('#fine-tune')!;
 const fineTuneValueEl = document.querySelector<HTMLOutputElement>('#fine-tune-value')!;
 const statusMessageEl = document.querySelector<HTMLParagraphElement>('#status-message')!;
+const detectedKeyValueEl = document.querySelector<HTMLParagraphElement>('#detected-key-value')!;
+const detectedKeyStatusEl = document.querySelector<HTMLParagraphElement>('#detected-key-status')!;
 const resetBtn = document.querySelector<HTMLButtonElement>('#reset-pitch')!;
 const tabCaptureBtn = document.querySelector<HTMLButtonElement>('#enable-tab-capture')!;
 
-let globalSettings: GlobalSettings | null = null;
+let globalSettings: GlobalSettings = { ...DEFAULT_GLOBAL_SETTINGS };
 let applyTimer: number | undefined;
 let syncingFromState = false;
+let lastPitchSemitones = 0;
+
+async function activateContentScript(tabId: number): Promise<void> {
+  await sendTabMessage(tabId, { type: 'ACTIVATE' } satisfies Message);
+  await sendTabMessage(tabId, { type: 'ENABLE_KEY_DETECTION' } satisfies Message);
+}
+
+async function deactivateContentScript(tabId: number): Promise<void> {
+  await sendTabMessage(tabId, { type: 'DISABLE_KEY_DETECTION' } satisfies Message);
+  if (lastPitchSemitones === 0) {
+    await sendTabMessage(tabId, { type: 'DEACTIVATE', payload: { releaseUi: true } } satisfies Message);
+  }
+}
 
 async function queryActiveTab(): Promise<chrome.tabs.Tab> {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -52,9 +69,6 @@ async function sendTabMessage<T extends Message>(tabId: number, message: T): Pro
 }
 
 function updateSliderLimits(): void {
-  if (!globalSettings) {
-    return;
-  }
   const max = getMaxSemitones(globalSettings);
   semitonesEl.min = String(-max);
   semitonesEl.max = String(max);
@@ -73,6 +87,33 @@ function syncControlsFromState(payload: PlayerStatePayload): void {
   syncingFromState = false;
 }
 
+function formatAutoDetectedKey(key: KeyDetectionPayload): string {
+  if (key.status === 'idle' || key.status === 'analyzing') {
+    return '—';
+  }
+  if (!key.detectedKey) {
+    return '—';
+  }
+  const confidence = key.confidence > 0 ? ` (${key.confidence}%)` : '';
+  return `${key.detectedKey}${confidence}`;
+}
+
+function formatKeyStatus(key: KeyDetectionPayload): string {
+  if (key.status === 'idle') {
+    return 'Play video to analyze key';
+  }
+  if (key.status === 'analyzing') {
+    return 'Analyzing… needs ~10s of audio';
+  }
+  if (!key.detectedKey) {
+    return 'Could not detect key yet';
+  }
+  if (key.status === 'low_confidence') {
+    return 'Low confidence — result may be inaccurate';
+  }
+  return 'Auto-detected from audio';
+}
+
 function renderState(payload: PlayerStatePayload): void {
   connectionEl.textContent =
     payload.statusMessage && payload.connection === 'pitch_unavailable'
@@ -87,10 +128,15 @@ function renderState(payload: PlayerStatePayload): void {
     videoMetaEl.hidden = true;
   }
 
-  pitchControlsEl.hidden = payload.connection === 'idle';
+  const showPitchControls = payload.connection !== 'idle';
+  pitchControlsEl.hidden = !showPitchControls;
+  keySectionEl.hidden = false;
   tabCaptureSectionEl.hidden = payload.connection !== 'pitch_unavailable';
 
   syncControlsFromState(payload);
+  lastPitchSemitones = currentPitchSemitones(payload);
+  detectedKeyValueEl.textContent = formatAutoDetectedKey(payload.keyDetection);
+  detectedKeyStatusEl.textContent = formatKeyStatus(payload.keyDetection);
 
   if (payload.connection === 'connected_direct') {
     statusMessageEl.hidden = false;
@@ -122,6 +168,7 @@ async function refreshState(): Promise<void> {
       connectionEl.textContent = 'Open a YouTube watch or Shorts page.';
       videoMetaEl.hidden = true;
       pitchControlsEl.hidden = true;
+      keySectionEl.hidden = true;
       tabCaptureSectionEl.hidden = true;
       return;
     }
@@ -177,7 +224,29 @@ function scheduleApplyPitch(): void {
 async function init(): Promise<void> {
   globalSettings = await loadGlobalSettings();
   updateSliderLimits();
+
+  const tab = await queryActiveTab();
+  if (isYouTubeWatchUrl(tab.url)) {
+    await activateContentScript(tab.id!);
+  }
+
   await refreshState();
+  window.setInterval(() => {
+    void refreshState();
+  }, 3000);
+
+  window.addEventListener('pagehide', () => {
+    void (async () => {
+      try {
+        const tab = await queryActiveTab();
+        if (isYouTubeWatchUrl(tab.url)) {
+          await deactivateContentScript(tab.id!);
+        }
+      } catch {
+        // Popup is closing.
+      }
+    })();
+  });
 }
 
 semitonesEl.addEventListener('input', scheduleApplyPitch);

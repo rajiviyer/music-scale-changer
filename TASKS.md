@@ -142,7 +142,7 @@ _(Manual: load `dist/` in Chrome and run popup spikes on a playing YouTube video
 ### 1.4 Settings & persistence
 
 - [x] **1.4.1** `chrome.storage.local`: per-video settings (video ID → semitones, fine-tune, target key)
-- [ ] **1.4.2** Global settings: extended range (±36), default reference tuning (A4 = 440 Hz)
+- [x] **1.4.2** Global settings: extended range (±36), default reference tuning (A4 = 440 Hz)
 - [x] **1.4.3** Auto Save on change; Auto Reset on new video (toggleable, Transpose-style)
 
 **Exit criteria:** Extension connects to playing YouTube video; popup shows video title and connection state; tab capture fallback works.
@@ -182,20 +182,20 @@ _(Manual: load `dist/` in Chrome and run popup spikes on a playing YouTube video
 
 ### 3.1 Analysis pipeline
 
-- [ ] **3.1.1** Tap post-processed or pre-processed audio into analyzer node (decide: analyze original pitch)
-- [ ] **3.1.2** Accumulate chroma / HPCP features over sliding window (e.g. 4–8 s hops)
-- [ ] **3.1.3** Implement key estimation (Krumhansl-Schmuckler or library equivalent)
-- [ ] **3.1.4** Map result to key name (e.g. `G major`, `E minor`) + confidence score
-- [ ] **3.1.5** Re-run analysis periodically; stabilize with hysteresis (avoid flicker)
+- [x] **3.1.1** Tap post-processed or pre-processed audio into analyzer node (decide: analyze original pitch)
+- [x] **3.1.2** Accumulate chroma / HPCP features over sliding window (e.g. 4–8 s hops)
+- [x] **3.1.3** Implement key estimation (Krumhansl-Schmuckler or library equivalent)
+- [x] **3.1.4** Map result to key name (e.g. `G major`, `E minor`) + confidence score
+- [x] **3.1.5** Re-run analysis periodically; stabilize with hysteresis (avoid flicker)
 
 ### 3.2 Detection UX
 
-- [ ] **3.2.1** Show detected key + confidence in popup (“Detected: A minor (72%)”)
-- [ ] **3.2.2** Spinner / “Analyzing…” state for first N seconds of playback
-- [ ] **3.2.3** Manual override: user picks key from dropdown (12 major + 12 minor)
-- [ ] **3.2.4** Target key selector: compute semitone delta automatically (detected → target)
-- [ ] **3.2.5** “Apply target key” button sets pitch shifter to computed offset
-- [ ] **3.2.6** Handle low confidence: prompt user to confirm or select manually
+- [x] **3.2.1** Show detected key + confidence in popup (“Detected: A minor (72%)”)
+- [x] **3.2.2** Spinner / “Analyzing…” state for first N seconds of playback
+- [x] **3.2.3** Manual override: user picks key from dropdown (12 major + 12 minor)
+- [x] **3.2.4** Target key selector: compute semitone delta automatically (detected → target)
+- [x] **3.2.5** “Apply target key” button sets pitch shifter to computed offset
+- [x] **3.2.6** Handle low confidence: prompt user to confirm or select manually
 
 ### 3.3 Validation
 

@@ -1,5 +1,24 @@
 export const YOUTUBE_CONTENT_SCRIPT_ID = 'msc-youtube';
 
+/** Content script injection — watch and Shorts pages only */
+export const YOUTUBE_WATCH_MATCHES = [
+  '*://www.youtube.com/watch*',
+  '*://youtube.com/watch*',
+  '*://m.youtube.com/watch*',
+  '*://music.youtube.com/watch*',
+  '*://www.youtube.com/shorts/*',
+  '*://youtube.com/shorts/*',
+  '*://m.youtube.com/shorts/*',
+];
+
+/** Host permissions — all YouTube pages (tab capture, future features) */
+export const YOUTUBE_HOST_MATCHES = [
+  '*://www.youtube.com/*',
+  '*://youtube.com/*',
+  '*://m.youtube.com/*',
+  '*://music.youtube.com/*',
+];
+
 /** URLs where pitch shifting applies */
 export function isYouTubeWatchUrl(url?: string): boolean {
   if (!url) {
@@ -31,6 +50,23 @@ export function isYouTubeHost(url?: string): boolean {
   }
 }
 
+export function getVideoIdFromUrl(url?: string): string | null {
+  if (!url) {
+    return null;
+  }
+  try {
+    const parsed = new URL(url);
+    const fromQuery = parsed.searchParams.get('v');
+    if (fromQuery) {
+      return fromQuery;
+    }
+    const shortsMatch = parsed.pathname.match(/\/shorts\/([^/?]+)/);
+    return shortsMatch?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function pingContentScript(tabId: number): Promise<boolean> {
   try {
     const response = await chrome.tabs.sendMessage(tabId, { type: 'PING' });
@@ -47,7 +83,7 @@ export async function ensureYouTubeContentScript(tabId: number): Promise<boolean
 
   const manifest = chrome.runtime.getManifest();
   const files = manifest.content_scripts?.find((entry) =>
-    entry.matches?.some((match) => match.includes('youtube.com')),
+    entry.matches?.some((match) => match.includes('/watch')),
   )?.js;
 
   if (!files?.length) {
