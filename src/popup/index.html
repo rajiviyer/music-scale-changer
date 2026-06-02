@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Music Scale Changer</title>
+    <link rel="stylesheet" href="./popup.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header>
+        <h1>Music Scale Changer</h1>
+        <p class="subtitle">Phase 0 — feasibility spikes</p>
+      </header>
+
+      <section id="status" class="card">
+        <h2>Connection</h2>
+        <p id="connection-state">Loading…</p>
+        <dl id="video-meta" hidden></dl>
+      </section>
+
+      <section class="card">
+        <h2>Pitch spike</h2>
+        <label>
+          Semitones
+          <input id="semitones" type="number" min="-12" max="12" value="2" />
+        </label>
+        <div class="actions">
+          <button id="run-media-spike" type="button">Test media element hook</button>
+          <button id="run-tab-spike" type="button">Test tab capture fallback</button>
+        </div>
+        <pre id="spike-result" class="log">Run a spike on a playing YouTube video.</pre>
+      </section>
+
+      <footer>
+        <p>Load unpacked from <code>dist/</code> after <code>pnpm dev</code> or <code>pnpm build</code>.</p>
+      </footer>
+    </main>
+    <script type="module" src="./popup.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,107 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  background: #111;
+  color: #f5f5f5;
+}
+
+body {
+  margin: 0;
+  width: 360px;
+}
+
+.popup {
+  padding: 16px;
+}
+
+header h1 {
+  margin: 0 0 4px;
+  font-size: 1.1rem;
+}
+
+.subtitle {
+  margin: 0 0 12px;
+  color: #aaa;
+  font-size: 0.85rem;
+}
+
+.card {
+  background: #1b1b1b;
+  border: 1px solid #333;
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.card h2 {
+  margin: 0 0 8px;
+  font-size: 0.95rem;
+}
+
+.actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+button {
+  cursor: pointer;
+  border: 1px solid #555;
+  background: #2a2a2a;
+  color: inherit;
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+button:hover {
+  background: #333;
+}
+
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.85rem;
+}
+
+input {
+  padding: 6px 8px;
+  border-radius: 4px;
+  border: 1px solid #444;
+  background: #111;
+  color: inherit;
+}
+
+.log {
+  margin: 10px 0 0;
+  padding: 8px;
+  background: #0d0d0d;
+  border-radius: 6px;
+  font-size: 0.75rem;
+  white-space: pre-wrap;
+  min-height: 48px;
+}
+
+footer {
+  font-size: 0.75rem;
+  color: #888;
+}
+
+footer code {
+  color: #ccc;
+}
+
+#video-meta {
+  margin: 8px 0 0;
+}
+
+#video-meta dt {
+  color: #888;
+  font-size: 0.75rem;
+}
+
+#video-meta dd {
+  margin: 0 0 6px;
+  font-size: 0.85rem;
+}

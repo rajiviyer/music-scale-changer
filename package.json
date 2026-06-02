@@ -1,0 +1,38 @@
+{
+  "name": "music-scale-changer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Chrome extension: detect musical key, transpose YouTube audio in real time, export retuned MP3/video.",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "spike:key-detection": "tsx spikes/key-detection-spike.ts",
+    "spike:bundle-sizes": "tsx spikes/bundle-sizes.ts"
+  },
+  "keywords": [
+    "chrome-extension",
+    "youtube",
+    "pitch-shift",
+    "music"
+  ],
+  "license": "MIT",
+  "packageManager": "pnpm@9.15.4+sha512.b2dc20e2fc72b3e18848459b37359a32064663e5627a51e4c74b2c29dd8e8e0491483c3abb40789cfd578bf362fb6ba8261b05f0387d76792ed6e23ea3b1b6a0",
+  "devDependencies": {
+    "@crxjs/vite-plugin": "^2.4.0",
+    "@types/chrome": "^0.1.42",
+    "@types/node": "^25.9.1",
+    "tsx": "^4.21.0",
+    "typescript": "^6.0.3",
+    "vite": "^6.4.3"
+  },
+  "dependencies": {
+    "@ffmpeg/ffmpeg": "^0.12.15",
+    "@ffmpeg/util": "^0.12.2",
+    "@soundtouchjs/audio-worklet": "^2.0.3",
+    "lamejs": "^1.2.1",
+    "meyda": "^5.6.3",
+    "tone": "^15.1.22"
+  }
+}
