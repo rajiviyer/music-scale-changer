@@ -8,7 +8,16 @@ import {
   loadGlobalSettings,
   type GlobalSettings,
 } from '../shared/storage';
-import { clearExportTrace, readExportTrace } from '../shared/export-trace';
+import { buildMp3Filename } from '../shared/export-utils';
+import { clearExportTrace, readExportTrace, traceExport } from '../shared/export-trace';
+import {
+  cancelNativeExportJob,
+  checkNativeHelperHealth,
+  downloadNativeExportJob,
+  getNativeExportJob,
+  startNativeExport as requestNativeExportJob,
+  type NativeExportJob,
+} from '../shared/native-helper-client';
 
 const connectionEl = document.querySelector<HTMLParagraphElement>('#connection-state')!;
 const videoMetaEl = document.querySelector<HTMLElement>('#video-meta')!;
@@ -28,9 +37,15 @@ const detectedKeyStatusEl = document.querySelector<HTMLParagraphElement>('#detec
 const resetBtn = document.querySelector<HTMLButtonElement>('#reset-pitch')!;
 const tabCaptureBtn = document.querySelector<HTMLButtonElement>('#enable-tab-capture')!;
 const exportSectionEl = document.querySelector<HTMLElement>('#export-section')!;
+const helperStatusEl = document.querySelector<HTMLParagraphElement>('#helper-status')!;
+const exportHintEl = document.querySelector<HTMLParagraphElement>('#export-hint')!;
 const exportStatusEl = document.querySelector<HTMLParagraphElement>('#export-status')!;
+const exportProgressEl = document.querySelector<HTMLElement>('#export-progress')!;
+const exportProgressBarEl = document.querySelector<HTMLElement>('#export-progress-bar')!;
+const exportProgressPctEl = document.querySelector<HTMLElement>('#export-progress-pct')!;
 const exportTraceEl = document.querySelector<HTMLPreElement>('#export-trace')!;
 const startExportBtn = document.querySelector<HTMLButtonElement>('#start-export')!;
+const startBrowserExportBtn = document.querySelector<HTMLButtonElement>('#start-browser-export')!;
 const cancelExportBtn = document.querySelector<HTMLButtonElement>('#cancel-export')!;
 
 let globalSettings: GlobalSettings = { ...DEFAULT_GLOBAL_SETTINGS };
@@ -38,6 +53,11 @@ let applyTimer: number | undefined;
 let syncingFromState = false;
 let lastPitchSemitones = 0;
 let stickyExportError: string | null = null;
+let exportUiLock = false;
+let nativeHelperAvailable = false;
+let nativeExportActive = false;
+let nativeExportJobId: string | null = null;
+let nativeExportCancelled = false;
 
 async function activateContentScript(tabId: number): Promise<void> {
   await sendTabMessage(tabId, { type: 'ACTIVATE' } satisfies Message);
@@ -144,6 +164,107 @@ async function showExportTrace(): Promise<void> {
   renderExportTrace(await readExportTrace());
 }
 
+async function refreshHelperStatus(): Promise<void> {
+  const health = await checkNativeHelperHealth();
+  nativeHelperAvailable = health.ok;
+  helperStatusEl.dataset.state = health.ok ? 'online' : 'offline';
+  helperStatusEl.textContent = health.ok
+    ? 'Native helper connected — fast export ready (~2–3 min).'
+    : (health.message ?? 'Native helper offline — run pnpm helper in the project folder.');
+  exportHintEl.hidden = health.ok;
+  startBrowserExportBtn.hidden = health.ok;
+}
+
+function renderNativeExportProgress(job: NativeExportJob): void {
+  nativeExportActive = true;
+  const progress = Math.max(0, Math.min(100, job.progress ?? 0));
+  const message = job.message ?? 'Exporting…';
+  exportStatusEl.textContent = message;
+  exportStatusEl.dataset.state = 'recording';
+  exportProgressEl.hidden = false;
+  exportProgressBarEl.style.width = `${progress}%`;
+  exportProgressPctEl.textContent = `${progress}%`;
+  startExportBtn.hidden = true;
+  startBrowserExportBtn.hidden = true;
+  cancelExportBtn.hidden = false;
+  exportSectionEl.classList.add('export-busy');
+}
+
+function hideNativeExportProgress(): void {
+  exportProgressEl.hidden = true;
+  exportProgressBarEl.style.width = '0%';
+  exportProgressPctEl.textContent = '0%';
+}
+
+function finishNativeExportUi(message: string, state: 'done' | 'error' | 'idle'): void {
+  nativeExportActive = false;
+  nativeExportJobId = null;
+  exportUiLock = false;
+  startExportBtn.disabled = false;
+  startExportBtn.hidden = false;
+  startExportBtn.textContent = 'Download MP3';
+  startBrowserExportBtn.hidden = nativeHelperAvailable;
+  cancelExportBtn.hidden = true;
+  exportSectionEl.classList.remove('export-busy');
+  hideNativeExportProgress();
+  exportStatusEl.textContent = message;
+  exportStatusEl.dataset.state = state;
+  if (state === 'error') {
+    stickyExportError = message;
+  } else {
+    stickyExportError = null;
+  }
+}
+
+async function downloadNativeMp3(jobId: string, filename: string): Promise<void> {
+  const buffer = await downloadNativeExportJob(jobId);
+  const blob = new Blob([buffer], { type: 'audio/mpeg' });
+  const url = URL.createObjectURL(blob);
+  try {
+    await chrome.downloads.download({ url, filename, saveAs: true });
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function pollNativeExportJob(jobId: string, filename: string): Promise<void> {
+  nativeExportJobId = jobId;
+  nativeExportCancelled = false;
+  let lastTraceKey = '';
+
+  for (;;) {
+    if (nativeExportCancelled) {
+      finishNativeExportUi('Export cancelled.', 'idle');
+      return;
+    }
+
+    const job = await getNativeExportJob(jobId);
+    renderNativeExportProgress(job);
+    const traceKey = `${job.status}:${job.progress}:${job.message}`;
+    if (traceKey !== lastTraceKey) {
+      await traceExport('popup:native-progress', `${job.status} ${job.progress}% — ${job.message}`);
+      lastTraceKey = traceKey;
+    }
+
+    if (job.status === 'done') {
+      exportProgressBarEl.style.width = '100%';
+      exportProgressPctEl.textContent = '100%';
+      exportStatusEl.textContent = 'Saving MP3…';
+      await downloadNativeMp3(jobId, filename);
+      await traceExport('popup:native-complete', filename);
+      finishNativeExportUi('MP3 download started.', 'done');
+      await showExportTrace();
+      return;
+    }
+
+    if (job.status === 'error') {
+      throw new Error(job.error ?? job.message ?? 'Native export failed.');
+    }
+
+    await new Promise((resolve) => window.setTimeout(resolve, 400));
+  }
+}
+
 function formatExportStatus(exportState: ExportStatePayload): string {
   if (exportState.status === 'idle') {
     return 'Exports the full track at your current transposition.';
@@ -164,6 +285,22 @@ function formatExportStatus(exportState: ExportStatePayload): string {
 }
 
 function renderExportControls(exportState: ExportStatePayload): void {
+  if (nativeExportActive) {
+    return;
+  }
+
+  if (exportState.status === 'recording' || exportState.status === 'encoding' || exportState.status === 'error') {
+    exportUiLock = false;
+  }
+
+  if (exportUiLock && exportState.status === 'idle') {
+    startExportBtn.disabled = true;
+    startExportBtn.textContent = 'Starting…';
+    startExportBtn.hidden = false;
+    cancelExportBtn.hidden = true;
+    return;
+  }
+
   if (stickyExportError && exportState.status === 'idle') {
     exportStatusEl.textContent = stickyExportError;
     exportStatusEl.dataset.state = 'error';
@@ -178,7 +315,8 @@ function renderExportControls(exportState: ExportStatePayload): void {
   startExportBtn.hidden = busy;
   cancelExportBtn.hidden = !busy;
   startExportBtn.disabled = busy;
-  exportSectionEl.classList.toggle('export-busy', busy);
+  startExportBtn.textContent = 'Download MP3';
+  exportSectionEl.classList.toggle('export-busy', busy || exportUiLock);
 }
 
 function renderState(payload: PlayerStatePayload): void {
@@ -199,7 +337,9 @@ function renderState(payload: PlayerStatePayload): void {
   pitchControlsEl.hidden = !showPitchControls;
   keySectionEl.hidden = false;
   exportSectionEl.hidden = false;
-  tabCaptureSectionEl.hidden = payload.connection !== 'pitch_unavailable';
+  const exportBusy =
+    payload.export.status === 'recording' || payload.export.status === 'encoding';
+  tabCaptureSectionEl.hidden = exportBusy || payload.connection !== 'pitch_unavailable';
 
   syncControlsFromState(payload);
   lastPitchSemitones = currentPitchSemitones(payload);
@@ -303,12 +443,21 @@ async function init(): Promise<void> {
   }
 
   await refreshState();
+  await refreshHelperStatus();
   await showExportTrace();
   window.setInterval(() => {
-    void refreshState();
+    void (async () => {
+      if (!nativeExportActive) {
+        await refreshState();
+        await refreshHelperStatus();
+      }
+    })();
   }, 1000);
 
   window.addEventListener('pagehide', () => {
+    if (exportUiLock) {
+      return;
+    }
     void (async () => {
       try {
         const tab = await queryActiveTab();
@@ -355,56 +504,127 @@ tabCaptureBtn.addEventListener('click', () => {
 });
 
 startExportBtn.addEventListener('click', () => {
-  void (async () => {
+  if (!nativeHelperAvailable) {
+    exportStatusEl.textContent = 'Start the native helper first: pnpm helper';
+    exportStatusEl.dataset.state = 'error';
+    return;
+  }
+  void startNativeExport();
+});
+
+startBrowserExportBtn.addEventListener('click', () => {
+  void startBrowserExport();
+});
+
+async function startNativeExport(): Promise<void> {
+  stickyExportError = null;
+  nativeExportActive = true;
+  exportUiLock = false;
+  exportStatusEl.textContent = 'Connecting to native helper…';
+  exportStatusEl.dataset.state = 'recording';
+  exportProgressEl.hidden = false;
+  exportProgressBarEl.style.width = '0%';
+  exportProgressPctEl.textContent = '0%';
+  startExportBtn.hidden = true;
+  startBrowserExportBtn.hidden = true;
+  cancelExportBtn.hidden = false;
+  exportSectionEl.classList.add('export-busy');
+
+  try {
     const tab = await queryActiveTab();
-    if (!isYouTubeWatchUrl(tab.url)) {
-      exportStatusEl.textContent = 'Open a YouTube watch or Shorts page first.';
-      return;
+    if (!isYouTubeWatchUrl(tab.url) || !tab.url) {
+      throw new Error('Open a YouTube watch or Shorts page first.');
     }
 
+    await clearExportTrace();
+    await traceExport('popup: clicked Download MP3 (native)');
+
+    const state = await sendTabMessage(tab.id!, { type: 'GET_STATE' } satisfies Message);
+    const title =
+      state?.type === 'STATE' && state.payload.video?.title ? state.payload.video.title : 'youtube-audio';
+    const semitones = Number(semitonesEl.value);
+    const fineTuneCents = Number(fineTuneEl.value);
+    const filename = buildMp3Filename(title, semitones, fineTuneCents);
+
+    exportStatusEl.textContent = 'Starting export on native helper…';
+    const job = await requestNativeExportJob({
+      url: tab.url,
+      semitones,
+      fineTuneCents,
+      filename,
+    });
+    await traceExport('popup:native-job-started', job.id);
+    renderNativeExportProgress(job);
+    await pollNativeExportJob(job.id, filename);
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error);
+    finishNativeExportUi(text, 'error');
+    await showExportTrace();
+  }
+}
+
+async function startBrowserExport(): Promise<void> {
+    exportUiLock = true;
     stickyExportError = null;
     exportStatusEl.textContent = 'Starting export…';
     exportStatusEl.dataset.state = 'recording';
     startExportBtn.disabled = true;
-    await clearExportTrace();
-    renderExportTrace(['popup: clicked Download MP3']);
+    startExportBtn.textContent = 'Starting…';
 
-    await activateContentScript(tab.id!);
-    let response: Message | undefined;
     try {
-      response = (await chrome.runtime.sendMessage({
+      const tab = await queryActiveTab();
+      if (!isYouTubeWatchUrl(tab.url)) {
+        throw new Error('Open a YouTube watch or Shorts page first.');
+      }
+
+      await clearExportTrace();
+      await traceExport('popup: clicked Download MP3');
+      renderExportTrace(await readExportTrace());
+
+      await activateContentScript(tab.id!);
+      void chrome.runtime.sendMessage({ type: 'OPEN_OFFSCREEN' } satisfies Message).catch(() => {
+        // Offscreen warmup is best-effort; the page will request it again.
+      });
+
+      const response = await sendTabMessage(tab.id!, {
         type: 'START_AUDIO_EXPORT',
         payload: { tabId: tab.id! },
-      } satisfies Message)) as Message | undefined;
+      } satisfies Message);
+
+      if (response?.type === 'EXPORT_RESULT') {
+        if (!response.payload.ok) {
+          throw new Error(response.payload.message);
+        }
+      } else {
+        throw new Error('Export failed to start — refresh the YouTube tab and try again.');
+      }
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
+      exportUiLock = false;
       stickyExportError = text;
       exportStatusEl.textContent = text;
       exportStatusEl.dataset.state = 'error';
-      await refreshState();
+      startExportBtn.disabled = false;
+      startExportBtn.textContent = 'Download MP3';
       await showExportTrace();
       return;
     }
 
-    if (response?.type === 'EXPORT_RESULT') {
-      if (!response.payload.ok) {
-        stickyExportError = response.payload.message;
-        exportStatusEl.textContent = response.payload.message;
-        exportStatusEl.dataset.state = 'error';
-      }
-    } else {
-      stickyExportError = 'Export failed to start — refresh the YouTube tab and try again.';
-      exportStatusEl.textContent = stickyExportError;
-      exportStatusEl.dataset.state = 'error';
-    }
-
     await refreshState();
     await showExportTrace();
-  })();
-});
+}
 
 cancelExportBtn.addEventListener('click', () => {
   void (async () => {
+    if (nativeExportActive) {
+      nativeExportCancelled = true;
+      if (nativeExportJobId) {
+        await cancelNativeExportJob(nativeExportJobId).catch(() => undefined);
+      }
+      finishNativeExportUi('Export cancelled.', 'idle');
+      return;
+    }
+
     const tab = await queryActiveTab();
     await chrome.runtime.sendMessage({
       type: 'CANCEL_AUDIO_EXPORT',

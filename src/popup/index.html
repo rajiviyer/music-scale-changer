@@ -54,15 +54,23 @@
         <p class="export-disclaimer">
           For personal practice only. You are responsible for complying with YouTube&apos;s terms and copyright.
         </p>
-        <p class="export-hint">
-          Exports the full track from the beginning at your current transposition. The video will play through automatically — keep this tab open until the download starts (max 15 minutes).
+        <p id="helper-status" class="helper-status">Checking native helper…</p>
+        <p class="export-hint" id="export-hint">
+          Fast export uses the local helper (yt-dlp + ffmpeg) — typically ~2–3 minutes. Start it with <code>pnpm helper</code> in the project folder.
         </p>
         <p class="export-status-label">Export status</p>
+        <div id="export-progress" class="export-progress" hidden>
+          <div class="export-progress-track">
+            <div id="export-progress-bar" class="export-progress-bar"></div>
+          </div>
+          <span id="export-progress-pct" class="export-progress-pct">0%</span>
+        </div>
         <p id="export-status" class="export-status">Ready — click Download MP3 below.</p>
         <p class="export-status-label">Debug trace</p>
         <pre id="export-trace" class="export-trace">(click Download MP3 to record steps here)</pre>
         <div class="actions export-actions">
           <button id="start-export" type="button">Download MP3</button>
+          <button id="start-browser-export" type="button" class="secondary">Slow export (browser)</button>
           <button id="cancel-export" type="button" hidden>Cancel</button>
         </div>
       </section>

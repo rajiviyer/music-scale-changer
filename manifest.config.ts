@@ -12,7 +12,7 @@ export default defineManifest((env) => ({
   description,
   minimum_chrome_version: '116',
   permissions: ['activeTab', 'storage', 'offscreen', 'tabCapture', 'downloads', 'scripting'],
-  host_permissions: YOUTUBE_HOST_MATCHES,
+  host_permissions: [...YOUTUBE_HOST_MATCHES, 'http://127.0.0.1:38472/*'],
   optional_host_permissions: ['*://*/*'],
   background: {
     service_worker: 'src/background/service-worker.ts',

@@ -1,25 +1,64 @@
+import {
+  cancelNativeExportJob,
+  checkNativeHelperHealth,
+} from '../shared/native-helper-client';
 import type { Message } from '../shared/messages';
+import { traceExport } from '../shared/export-trace';
+import { downloadMp3Buffer } from '../shared/export-utils';
 import { effectivePitchSemitones } from '../shared/storage';
 import { ensureYouTubeContentScript, isYouTubeWatchUrl } from '../shared/content-script';
 
 const OFFSCREEN_URL = 'src/offscreen/offscreen.html';
 
 let activeExportTabId: number | null = null;
+let creatingOffscreen: Promise<void> | null = null;
+
+async function pingOffscreen(): Promise<boolean> {
+  return new Promise((resolve) => {
+    chrome.runtime.sendMessage({ type: 'OFFSCREEN_PING' } satisfies Message, (response) => {
+      resolve(!chrome.runtime.lastError && Boolean((response as { ok?: boolean } | undefined)?.ok));
+    });
+  });
+}
+
+async function waitForOffscreenReady(attempts = 20): Promise<void> {
+  for (let i = 0; i < attempts; i++) {
+    if (await pingOffscreen()) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 80));
+  }
+  throw new Error('MP3 encoder page did not become ready.');
+}
 
 async function ensureOffscreenDocument(): Promise<void> {
+  if (creatingOffscreen) {
+    await creatingOffscreen;
+  }
+
   const existing = await chrome.runtime.getContexts({
     contextTypes: [chrome.runtime.ContextType.OFFSCREEN_DOCUMENT],
   });
 
   if (existing.length > 0) {
+    await waitForOffscreenReady();
     return;
   }
 
-  await chrome.offscreen.createDocument({
-    url: OFFSCREEN_URL,
-    reasons: [chrome.offscreen.Reason.AUDIO_PLAYBACK, chrome.offscreen.Reason.USER_MEDIA],
-    justification: 'Process pitch-shifted audio and run export encoding off the service worker thread.',
-  });
+  creatingOffscreen = (async () => {
+    await chrome.offscreen.createDocument({
+      url: OFFSCREEN_URL,
+      reasons: [chrome.offscreen.Reason.AUDIO_PLAYBACK, chrome.offscreen.Reason.USER_MEDIA],
+      justification: 'Process pitch-shifted audio and run export encoding off the service worker thread.',
+    });
+    await waitForOffscreenReady();
+  })();
+
+  try {
+    await creatingOffscreen;
+  } finally {
+    creatingOffscreen = null;
+  }
 }
 
 async function getTabCaptureStreamId(tabId: number): Promise<string> {
@@ -84,20 +123,6 @@ async function runTabCapture(
   };
 }
 
-async function downloadMp3(buffer: ArrayBuffer, filename: string): Promise<void> {
-  const blob = new Blob([buffer], { type: 'audio/mpeg' });
-  const url = URL.createObjectURL(blob);
-  try {
-    await chrome.downloads.download({
-      url,
-      filename,
-      saveAs: true,
-    });
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status !== 'complete' || !isYouTubeWatchUrl(tab.url)) {
     return;
@@ -131,31 +156,52 @@ chrome.runtime.onMessage.addListener((message: Message, sender, sendResponse) =>
   }
 
   if (message.type === 'EXPORT_ENCODE_BEGIN') {
-    if (sender.tab) {
-      void (async () => {
-        await ensureOffscreenDocument();
-        const response = await new Promise<{ ok?: boolean; message?: string }>((resolve) => {
-          chrome.runtime.sendMessage(message, (resp) => {
-            const error = chrome.runtime.lastError;
-            if (error) {
-              resolve({ ok: false, message: error.message });
-              return;
-            }
-            resolve((resp as { ok?: boolean; message?: string } | undefined) ?? { ok: false, message: 'Encoder did not respond.' });
-          });
-        });
-        sendResponse(response);
-      })();
-      return true;
+    if (!sender.tab?.id) {
+      return false;
     }
-    return false;
+
+    activeExportTabId = sender.tab.id;
+
+    void (async () => {
+      try {
+        await ensureOffscreenDocument();
+        let lastError = 'Encoder did not respond.';
+        for (let i = 0; i < 8; i++) {
+          const response = await new Promise<{ ok?: boolean; message?: string }>((resolve) => {
+            chrome.runtime.sendMessage(message, (resp) => {
+              const error = chrome.runtime.lastError;
+              if (error) {
+                resolve({ ok: false, message: error.message });
+                return;
+              }
+              resolve(
+                (resp as { ok?: boolean; message?: string } | undefined) ?? {
+                  ok: false,
+                  message: 'Encoder did not respond.',
+                },
+              );
+            });
+          });
+          if (response.ok) {
+            sendResponse(response);
+            return;
+          }
+          lastError = response.message ?? lastError;
+          await new Promise((resolve) => setTimeout(resolve, 120));
+        }
+        sendResponse({ ok: false, message: lastError });
+      } catch (error) {
+        const text = error instanceof Error ? error.message : String(error);
+        sendResponse({ ok: false, message: text });
+      }
+    })();
+    return true;
   }
 
   if (message.type === 'START_AUDIO_EXPORT') {
     const { tabId } = message.payload;
     activeExportTabId = tabId;
     void (async () => {
-      const { traceExport } = await import('../shared/export-trace');
       try {
         await traceExport('sw:start', `tab ${tabId}`);
         await ensureOffscreenDocument();
@@ -205,7 +251,8 @@ chrome.runtime.onMessage.addListener((message: Message, sender, sendResponse) =>
     activeExportTabId = null;
     void (async () => {
       try {
-        await downloadMp3(message.payload.buffer, message.payload.filename);
+        await traceExport('sw:encode-complete', message.payload.filename);
+        await downloadMp3Buffer(message.payload.buffer, message.payload.filename);
         if (tabId) {
           await notifyExportTab(tabId, {
             ok: true,
@@ -216,6 +263,7 @@ chrome.runtime.onMessage.addListener((message: Message, sender, sendResponse) =>
         sendResponse({ ok: true });
       } catch (error) {
         const text = error instanceof Error ? error.message : String(error);
+        await traceExport('sw:encode-complete-failed', text);
         if (tabId) {
           await notifyExportTab(tabId, { ok: false, message: text });
         }
@@ -225,5 +273,89 @@ chrome.runtime.onMessage.addListener((message: Message, sender, sendResponse) =>
     return true;
   }
 
+  if (message.type === 'EXPORT_ENCODE_FAILED') {
+    const tabId = activeExportTabId;
+    activeExportTabId = null;
+    void (async () => {
+      await traceExport('sw:encode-failed', message.payload.message);
+      if (tabId) {
+        await notifyExportTab(tabId, { ok: false, message: message.payload.message });
+      }
+      sendResponse({ ok: false, message: message.payload.message });
+    })();
+    return true;
+  }
+
+  if (message.type === 'CHECK_NATIVE_HELPER') {
+    void checkNativeHelperHealth().then((health) => {
+      sendResponse({
+        type: 'NATIVE_HELPER_STATUS',
+        payload: health,
+      } satisfies Message);
+    });
+    return true;
+  }
+
+  if (message.type === 'CANCEL_NATIVE_EXPORT') {
+    void (async () => {
+      if (message.payload?.jobId) {
+        await cancelNativeExportJob(message.payload.jobId).catch(() => undefined);
+      }
+      sendResponse({ ok: true });
+    })();
+    return true;
+  }
+
   return false;
+});
+
+chrome.runtime.onConnect.addListener((port) => {
+  if (port.name !== 'mp3-export' || !port.sender?.tab) {
+    return;
+  }
+
+  if (port.sender.tab.id) {
+    activeExportTabId = port.sender.tab.id;
+  }
+
+  void (async () => {
+    try {
+      await ensureOffscreenDocument();
+      const encoderPort = chrome.runtime.connect({ name: 'mp3-export' });
+
+      port.onMessage.addListener((message) => {
+        try {
+          encoderPort.postMessage(message);
+        } catch {
+          // Offscreen document may have closed.
+        }
+      });
+
+      const closeBoth = () => {
+        try {
+          encoderPort.disconnect();
+        } catch {
+          // ignore
+        }
+        try {
+          port.disconnect();
+        } catch {
+          // ignore
+        }
+      };
+
+      port.onDisconnect.addListener(closeBoth);
+      encoderPort.onDisconnect.addListener(closeBoth);
+    } catch {
+      try {
+        port.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+  })();
+});
+
+void ensureOffscreenDocument().catch((error) => {
+  console.warn('[music-scale-changer] offscreen warmup failed:', error);
 });

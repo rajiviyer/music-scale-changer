@@ -78,6 +78,7 @@ export type Message =
   | { type: 'SET_MANUAL_KEY'; payload: { manualKey: string | null } }
   | { type: 'APPLY_TARGET_KEY' }
   | { type: 'OPEN_OFFSCREEN' }
+  | { type: 'OFFSCREEN_PING' }
   | { type: 'ACTIVATE' }
   | { type: 'DEACTIVATE'; payload: { releaseUi?: boolean } }
   | { type: 'ENABLE_KEY_DETECTION' }
@@ -89,7 +90,11 @@ export type Message =
   | { type: 'EXPORT_PCM_CHUNK'; payload: { buffer: ArrayBuffer; length: number } }
   | { type: 'EXPORT_ENCODE_BEGIN'; payload: { sampleRate: number; kbps: number; filename: string } }
   | { type: 'EXPORT_ENCODE_END' }
-  | { type: 'EXPORT_ENCODE_COMPLETE'; payload: { buffer: ArrayBuffer; filename: string } };
+  | { type: 'EXPORT_ENCODE_FAILED'; payload: { message: string } }
+  | { type: 'EXPORT_ENCODE_COMPLETE'; payload: { buffer: ArrayBuffer; filename: string } }
+  | { type: 'CHECK_NATIVE_HELPER' }
+  | { type: 'NATIVE_HELPER_STATUS'; payload: { ok: boolean; message?: string; version?: string } }
+  | { type: 'CANCEL_NATIVE_EXPORT'; payload?: { jobId?: string } }
 
 export const CONNECTION_LABELS: Record<ConnectionState, string> = {
   idle: 'Waiting for YouTube player…',
