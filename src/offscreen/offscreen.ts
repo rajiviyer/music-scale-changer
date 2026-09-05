@@ -1,3 +1,4 @@
+import { MIN_MP3_BYTES } from '../shared/export-utils';
 import { StreamingMp3Encoder, ensureLamejsReady } from '../shared/mp3-encode';
 import type { Message } from '../shared/messages';
 import { createPitchGraph, summarizeSpike } from '../shared/pitch-graph';
@@ -7,9 +8,68 @@ let audioContext: AudioContext | null = null;
 let activeDispose: (() => void) | null = null;
 let mp3Encoder: StreamingMp3Encoder | null = null;
 let exportFilename = 'youtube-audio.mp3';
+let finishingExport = false;
+let pcmChunkCount = 0;
+
+async function reportEncodeFailure(message: string): Promise<void> {
+  await traceExport('offscreen:encode-failed', message);
+  await chrome.runtime.sendMessage({
+    type: 'EXPORT_ENCODE_FAILED',
+    payload: { message },
+  } satisfies Message);
+}
+
+async function finishExport(): Promise<{ ok: boolean; message: string }> {
+  if (finishingExport) {
+    return { ok: false, message: 'Export already finishing.' };
+  }
+  if (!mp3Encoder) {
+    return { ok: false, message: 'No export in progress.' };
+  }
+
+  finishingExport = true;
+  const encoder = mp3Encoder;
+  mp3Encoder = null;
+
+  try {
+    await traceExport('offscreen:finish-start', `${pcmChunkCount} pcm chunks`);
+    const data = encoder.finish();
+    await traceExport('offscreen:finish-merged', `${data.length} bytes`);
+
+    if (data.length === 0) {
+      await reportEncodeFailure('No audio captured.');
+      return { ok: false, message: 'No audio captured.' };
+    }
+
+    if (data.length < MIN_MP3_BYTES) {
+      await reportEncodeFailure(
+        `Export produced only ${data.length} bytes — no audio was captured. Keep the video playing and try again.`,
+      );
+      return { ok: false, message: 'No audio captured during export.' };
+    }
+
+    const buffer = new Uint8Array(data).buffer;
+    await chrome.runtime.sendMessage({
+      type: 'EXPORT_ENCODE_COMPLETE',
+      payload: {
+        buffer,
+        filename: exportFilename,
+      },
+    } satisfies Message);
+    await traceExport('offscreen:finish-sent');
+    return { ok: true, message: 'Encoding complete.' };
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error);
+    console.error('[music-scale-changer] MP3 finish failed:', text);
+    await reportEncodeFailure(text);
+    return { ok: false, message: text };
+  } finally {
+    finishingExport = false;
+  }
+}
 
 chrome.runtime.onConnect.addListener((port) => {
-  if (port.name !== 'mp3-export') {
+  if (port.name !== 'mp3-export' || port.sender?.tab) {
     return;
   }
 
@@ -17,6 +77,7 @@ chrome.runtime.onConnect.addListener((port) => {
     if (message.type === 'pcm' && message.buffer && mp3Encoder) {
       const samples = new Float32Array(message.buffer, 0, message.length ?? 0);
       mp3Encoder.write(samples);
+      pcmChunkCount += 1;
       return;
     }
 
@@ -26,12 +87,22 @@ chrome.runtime.onConnect.addListener((port) => {
   });
 
   port.onDisconnect.addListener(() => {
-    mp3Encoder = null;
+    if (mp3Encoder) {
+      void finishExport();
+    }
   });
 });
 
-chrome.runtime.onMessage.addListener((message: Message, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((message: Message, sender, sendResponse) => {
+  if (message.type === 'OFFSCREEN_PING') {
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (message.type === 'EXPORT_ENCODE_BEGIN') {
+    if (sender.tab) {
+      return false;
+    }
     void (async () => {
       try {
         await traceExport('offscreen:encode-begin');
@@ -39,6 +110,8 @@ chrome.runtime.onMessage.addListener((message: Message, _sender, sendResponse) =
         await traceExport('offscreen:lamejs-ready');
         mp3Encoder = new StreamingMp3Encoder(message.payload.sampleRate, message.payload.kbps);
         exportFilename = message.payload.filename;
+        finishingExport = false;
+        pcmChunkCount = 0;
         await traceExport('offscreen:encoder-created');
         sendResponse({ ok: true });
       } catch (error) {
@@ -112,31 +185,6 @@ chrome.runtime.onMessage.addListener((message: Message, _sender, sendResponse) =
 
   return true;
 });
-
-async function finishExport(): Promise<{ ok: boolean; message: string }> {
-  if (!mp3Encoder) {
-    return { ok: false, message: 'No export in progress.' };
-  }
-
-  const data = mp3Encoder.finish();
-  mp3Encoder = null;
-
-  if (data.length === 0) {
-    return { ok: false, message: 'No audio captured.' };
-  }
-
-  const buffer = new Uint8Array(data).buffer;
-
-  await chrome.runtime.sendMessage({
-    type: 'EXPORT_ENCODE_COMPLETE',
-    payload: {
-      buffer,
-      filename: exportFilename,
-    },
-  } satisfies Message);
-
-  return { ok: true, message: 'Encoding complete.' };
-}
 
 console.info('[music-scale-changer] offscreen document ready');
 void ensureLamejsReady()

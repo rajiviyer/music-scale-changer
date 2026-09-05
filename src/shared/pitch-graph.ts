@@ -67,7 +67,6 @@ export async function createPitchGraph(
     dispose() {
       try {
         shifter.disconnect();
-        input.disconnect();
       } catch {
         // ignore double-dispose
       }

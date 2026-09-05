@@ -33,3 +33,27 @@ export function float32ToInt16(samples: Float32Array): Int16Array {
   }
   return int16;
 }
+
+/** Rough minimum for a few seconds of 128 kbps MP3. */
+export const MIN_MP3_BYTES = 8 * 1024;
+
+export function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    const chunk = bytes.subarray(i, Math.min(i + 0x8000, bytes.length));
+    binary += String.fromCharCode(...chunk);
+  }
+  return btoa(binary);
+}
+
+/** Service-worker-safe MP3 download (no URL.createObjectURL). */
+export async function downloadMp3Buffer(buffer: ArrayBuffer, filename: string): Promise<void> {
+  const base64 = arrayBufferToBase64(buffer);
+  const url = `data:audio/mpeg;base64,${base64}`;
+  await chrome.downloads.download({
+    url,
+    filename,
+    saveAs: true,
+  });
+}
