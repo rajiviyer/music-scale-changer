@@ -218,3 +218,62 @@ button:disabled {
 #apply-target-key {
   margin-top: 4px;
 }
+
+.export-disclaimer {
+  margin: 0 0 10px;
+  font-size: 0.72rem;
+  color: #aaa;
+  line-height: 1.35;
+}
+
+.export-hint {
+  margin: 0 0 10px;
+  font-size: 0.78rem;
+  color: #ccc;
+  line-height: 1.4;
+}
+
+.export-status-label {
+  margin: 0 0 4px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #777;
+}
+
+.export-status {
+  margin: 0 0 10px;
+  font-size: 0.78rem;
+  color: #3ea6ff;
+  min-height: 1.2em;
+}
+
+.export-status[data-state='error'] {
+  color: #ff8a80;
+}
+
+.export-status[data-state='done'] {
+  color: #81c784;
+}
+
+.export-trace {
+  margin: 0 0 10px;
+  padding: 8px;
+  max-height: 120px;
+  overflow: auto;
+  font: 0.68rem/1.35 ui-monospace, monospace;
+  color: #bbb;
+  background: #111;
+  border: 1px solid #333;
+  border-radius: 6px;
+  white-space: pre-wrap;
+}
+
+#export-section.export-busy {
+  border-color: rgba(62, 166, 255, 0.45);
+}
+
+.export-actions {
+  flex-direction: column;
+}

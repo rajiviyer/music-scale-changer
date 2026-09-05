@@ -212,25 +212,25 @@ _(Manual: load `dist/` in Chrome and run popup spikes on a playing YouTube video
 
 ### 4.1 Recording pipeline
 
-- [ ] **4.1.1** Branch processed audio to `MediaStreamDestination` for capture
-- [ ] **4.1.2** Drive recording from video playback (real-time capture, not faster-than-real-time v1)
-- [ ] **4.1.3** Sync start/stop with video play/pause; handle seeks (restart or segment warn)
-- [ ] **4.1.4** Progress UI: elapsed / total duration, cancel button
+- [x] **4.1.1** Branch processed audio for capture (ScriptProcessor tap on pitch graph output)
+- [x] **4.1.2** Full-track export: auto-seek to start, play through, encode on video end (real-time)
+- [x] **4.1.3** Sync start/stop with video play/pause; handle seeks (seek cancels export)
+- [x] **4.1.4** Progress UI: elapsed / total duration, cancel button
 - [ ] **4.1.5** Optional: clip mode (record current loop region only)
 
 ### 4.2 MP3 encoding
 
-- [ ] **4.2.1** Integrate lamejs (or chosen encoder) in offscreen doc
-- [ ] **4.2.2** Stream PCM chunks to encoder; avoid holding full float buffer in memory
-- [ ] **4.2.3** Output `.mp3` with sensible filename (`{title}_+3st.mp3`)
-- [ ] **4.2.4** Trigger download via `chrome.downloads` API
-- [ ] **4.2.5** Bitrate setting (128 / 192 / 320 kbps)
+- [x] **4.2.1** Integrate lamejs (or chosen encoder) in offscreen doc
+- [x] **4.2.2** Stream PCM chunks to encoder; avoid holding full float buffer in memory
+- [x] **4.2.3** Output `.mp3` with sensible filename (`{title}_+3st.mp3`)
+- [x] **4.2.4** Trigger download via `chrome.downloads` API
+- [ ] **4.2.5** Bitrate setting (128 / 192 / 320 kbps) — default 192 kbps only for now
 
 ### 4.3 Limits & legal UX
 
-- [ ] **4.3.1** First-run disclaimer: user responsibility / YouTube ToS warning
-- [ ] **4.3.2** Configurable max duration warning (e.g. >15 min)
-- [ ] **4.3.3** Error recovery: tab closed, capture lost, encode failure
+- [x] **4.3.1** First-run disclaimer: user responsibility / YouTube ToS warning
+- [x] **4.3.2** Configurable max duration warning (e.g. >15 min) — auto-stop at 15 min
+- [x] **4.3.3** Error recovery: tab closed, capture lost, encode failure (basic messages)
 
 **Exit criteria:** User downloads MP3 of full song (or clip) at current transposition; file plays correctly in standard players.
 

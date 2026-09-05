@@ -1,4 +1,4 @@
-import type { KeyDetectionPayload, Message, PlayerStatePayload } from '../shared/messages';
+import type { ExportStatePayload, KeyDetectionPayload, Message, PlayerStatePayload } from '../shared/messages';
 import { CONNECTION_LABELS } from '../shared/messages';
 import { isYouTubeWatchUrl } from '../shared/content-script';
 import {
@@ -8,6 +8,7 @@ import {
   loadGlobalSettings,
   type GlobalSettings,
 } from '../shared/storage';
+import { clearExportTrace, readExportTrace } from '../shared/export-trace';
 
 const connectionEl = document.querySelector<HTMLParagraphElement>('#connection-state')!;
 const videoMetaEl = document.querySelector<HTMLElement>('#video-meta')!;
@@ -26,11 +27,17 @@ const detectedKeyValueEl = document.querySelector<HTMLParagraphElement>('#detect
 const detectedKeyStatusEl = document.querySelector<HTMLParagraphElement>('#detected-key-status')!;
 const resetBtn = document.querySelector<HTMLButtonElement>('#reset-pitch')!;
 const tabCaptureBtn = document.querySelector<HTMLButtonElement>('#enable-tab-capture')!;
+const exportSectionEl = document.querySelector<HTMLElement>('#export-section')!;
+const exportStatusEl = document.querySelector<HTMLParagraphElement>('#export-status')!;
+const exportTraceEl = document.querySelector<HTMLPreElement>('#export-trace')!;
+const startExportBtn = document.querySelector<HTMLButtonElement>('#start-export')!;
+const cancelExportBtn = document.querySelector<HTMLButtonElement>('#cancel-export')!;
 
 let globalSettings: GlobalSettings = { ...DEFAULT_GLOBAL_SETTINGS };
 let applyTimer: number | undefined;
 let syncingFromState = false;
 let lastPitchSemitones = 0;
+let stickyExportError: string | null = null;
 
 async function activateContentScript(tabId: number): Promise<void> {
   await sendTabMessage(tabId, { type: 'ACTIVATE' } satisfies Message);
@@ -38,6 +45,14 @@ async function activateContentScript(tabId: number): Promise<void> {
 }
 
 async function deactivateContentScript(tabId: number): Promise<void> {
+  const state = await sendTabMessage(tabId, { type: 'GET_STATE' } satisfies Message);
+  if (
+    state?.type === 'STATE' &&
+    (state.payload.export.status === 'recording' || state.payload.export.status === 'encoding')
+  ) {
+    return;
+  }
+
   await sendTabMessage(tabId, { type: 'DISABLE_KEY_DETECTION' } satisfies Message);
   if (lastPitchSemitones === 0) {
     await sendTabMessage(tabId, { type: 'DEACTIVATE', payload: { releaseUi: true } } satisfies Message);
@@ -114,6 +129,58 @@ function formatKeyStatus(key: KeyDetectionPayload): string {
   return 'Auto-detected from audio';
 }
 
+function formatTime(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+function renderExportTrace(lines: string[]): void {
+  exportTraceEl.textContent =
+    lines.length > 0 ? lines.join('\n') : '(click Download MP3 to record steps here)';
+}
+
+async function showExportTrace(): Promise<void> {
+  renderExportTrace(await readExportTrace());
+}
+
+function formatExportStatus(exportState: ExportStatePayload): string {
+  if (exportState.status === 'idle') {
+    return 'Exports the full track at your current transposition.';
+  }
+  if (exportState.status === 'recording' && exportState.totalSec > 0) {
+    return `Exporting ${formatTime(exportState.elapsedSec)} / ${formatTime(exportState.totalSec)} — video plays from the start`;
+  }
+  if (exportState.status === 'encoding') {
+    return exportState.message ?? 'Encoding MP3…';
+  }
+  if (exportState.status === 'done') {
+    return exportState.message ?? 'Download started.';
+  }
+  if (exportState.status === 'error') {
+    return exportState.message ?? 'Export failed.';
+  }
+  return exportState.message ?? exportState.status;
+}
+
+function renderExportControls(exportState: ExportStatePayload): void {
+  if (stickyExportError && exportState.status === 'idle') {
+    exportStatusEl.textContent = stickyExportError;
+    exportStatusEl.dataset.state = 'error';
+  } else {
+    if (exportState.status === 'recording' || exportState.status === 'encoding') {
+      stickyExportError = null;
+    }
+    exportStatusEl.textContent = formatExportStatus(exportState);
+    exportStatusEl.dataset.state = exportState.status;
+  }
+  const busy = exportState.status === 'recording' || exportState.status === 'encoding';
+  startExportBtn.hidden = busy;
+  cancelExportBtn.hidden = !busy;
+  startExportBtn.disabled = busy;
+  exportSectionEl.classList.toggle('export-busy', busy);
+}
+
 function renderState(payload: PlayerStatePayload): void {
   connectionEl.textContent =
     payload.statusMessage && payload.connection === 'pitch_unavailable'
@@ -131,6 +198,7 @@ function renderState(payload: PlayerStatePayload): void {
   const showPitchControls = payload.connection !== 'idle';
   pitchControlsEl.hidden = !showPitchControls;
   keySectionEl.hidden = false;
+  exportSectionEl.hidden = false;
   tabCaptureSectionEl.hidden = payload.connection !== 'pitch_unavailable';
 
   syncControlsFromState(payload);
@@ -154,6 +222,9 @@ function renderState(payload: PlayerStatePayload): void {
 
   resetBtn.disabled =
     payload.semitones === 0 && payload.fineTuneCents === 0 && !payload.pitchActive;
+
+  renderExportControls(payload.export);
+  void showExportTrace();
 }
 
 function currentPitchSemitones(payload: PlayerStatePayload): number {
@@ -169,6 +240,7 @@ async function refreshState(): Promise<void> {
       videoMetaEl.hidden = true;
       pitchControlsEl.hidden = true;
       keySectionEl.hidden = true;
+      exportSectionEl.hidden = true;
       tabCaptureSectionEl.hidden = true;
       return;
     }
@@ -231,9 +303,10 @@ async function init(): Promise<void> {
   }
 
   await refreshState();
+  await showExportTrace();
   window.setInterval(() => {
     void refreshState();
-  }, 3000);
+  }, 1000);
 
   window.addEventListener('pagehide', () => {
     void (async () => {
@@ -277,6 +350,66 @@ tabCaptureBtn.addEventListener('click', () => {
       tabCaptureSectionEl.hidden = response.payload.ok;
     }
 
+    await refreshState();
+  })();
+});
+
+startExportBtn.addEventListener('click', () => {
+  void (async () => {
+    const tab = await queryActiveTab();
+    if (!isYouTubeWatchUrl(tab.url)) {
+      exportStatusEl.textContent = 'Open a YouTube watch or Shorts page first.';
+      return;
+    }
+
+    stickyExportError = null;
+    exportStatusEl.textContent = 'Starting export…';
+    exportStatusEl.dataset.state = 'recording';
+    startExportBtn.disabled = true;
+    await clearExportTrace();
+    renderExportTrace(['popup: clicked Download MP3']);
+
+    await activateContentScript(tab.id!);
+    let response: Message | undefined;
+    try {
+      response = (await chrome.runtime.sendMessage({
+        type: 'START_AUDIO_EXPORT',
+        payload: { tabId: tab.id! },
+      } satisfies Message)) as Message | undefined;
+    } catch (error) {
+      const text = error instanceof Error ? error.message : String(error);
+      stickyExportError = text;
+      exportStatusEl.textContent = text;
+      exportStatusEl.dataset.state = 'error';
+      await refreshState();
+      await showExportTrace();
+      return;
+    }
+
+    if (response?.type === 'EXPORT_RESULT') {
+      if (!response.payload.ok) {
+        stickyExportError = response.payload.message;
+        exportStatusEl.textContent = response.payload.message;
+        exportStatusEl.dataset.state = 'error';
+      }
+    } else {
+      stickyExportError = 'Export failed to start — refresh the YouTube tab and try again.';
+      exportStatusEl.textContent = stickyExportError;
+      exportStatusEl.dataset.state = 'error';
+    }
+
+    await refreshState();
+    await showExportTrace();
+  })();
+});
+
+cancelExportBtn.addEventListener('click', () => {
+  void (async () => {
+    const tab = await queryActiveTab();
+    await chrome.runtime.sendMessage({
+      type: 'CANCEL_AUDIO_EXPORT',
+      payload: { tabId: tab.id! },
+    } satisfies Message);
     await refreshState();
   })();
 });

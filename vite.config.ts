@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import { crx } from '@crxjs/vite-plugin';
+import { copyFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import manifest from './manifest.config';
 
@@ -13,6 +14,16 @@ export default defineConfig(({ mode }) => ({
         hmrTimeout: mode === 'development' ? 10000 : 5000,
       },
     }),
+    {
+      name: 'copy-lame-min',
+      buildStart() {
+        mkdirSync(resolve(__dirname, 'public'), { recursive: true });
+        copyFileSync(
+          resolve(__dirname, 'node_modules/lamejs/lame.min.js'),
+          resolve(__dirname, 'public/lame.min.js'),
+        );
+      },
+    },
   ],
   build: {
     sourcemap: mode === 'development',
@@ -28,9 +39,6 @@ export default defineConfig(({ mode }) => ({
           }
           if (id.includes('tone')) {
             return 'tone';
-          }
-          if (id.includes('lamejs')) {
-            return 'lamejs';
           }
         },
       },

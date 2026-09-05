@@ -49,6 +49,24 @@
         </div>
       </section>
 
+      <section class="card" id="export-section" hidden>
+        <h2 class="section-title">Download MP3</h2>
+        <p class="export-disclaimer">
+          For personal practice only. You are responsible for complying with YouTube&apos;s terms and copyright.
+        </p>
+        <p class="export-hint">
+          Exports the full track from the beginning at your current transposition. The video will play through automatically — keep this tab open until the download starts (max 15 minutes).
+        </p>
+        <p class="export-status-label">Export status</p>
+        <p id="export-status" class="export-status">Ready — click Download MP3 below.</p>
+        <p class="export-status-label">Debug trace</p>
+        <pre id="export-trace" class="export-trace">(click Download MP3 to record steps here)</pre>
+        <div class="actions export-actions">
+          <button id="start-export" type="button">Download MP3</button>
+          <button id="cancel-export" type="button" hidden>Cancel</button>
+        </div>
+      </section>
+
       <section id="tab-capture-section" class="card warning" hidden>
         <p>Direct player hook failed. Tab capture may desync audio from video.</p>
         <button id="enable-tab-capture" type="button">Use tab capture</button>

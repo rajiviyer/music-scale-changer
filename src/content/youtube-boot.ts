@@ -12,6 +12,10 @@ import {
   saveVideoSettings,
   type GlobalSettings,
 } from '../shared/storage';
+import { PcmCapture } from '../shared/pcm-capture';
+import { buildMp3Filename, DEFAULT_MP3_KBPS, MAX_EXPORT_SECONDS } from '../shared/export-utils';
+import { traceExport } from '../shared/export-trace';
+import { EMPTY_EXPORT_STATE, type ExportStatePayload } from '../shared/messages';
 
 let activated = false;
 let keyDetectionEnabled = false;
@@ -32,9 +36,10 @@ let globalSettings: GlobalSettings | null = null;
 let activeGraph: {
   dispose: () => void;
   setSemitones: (n: number, options?: { immediate?: boolean }) => void;
+  output: AudioNode;
 } | null = null;
 let audioContext: AudioContext | null = null;
-let mediaSource: MediaElementAudioSourceNode | null = null;
+let mediaSource: MediaElementAudioSourceNode | MediaStreamAudioSourceNode | null = null;
 let analysisSource: MediaStreamAudioSourceNode | null = null;
 let analysisStream: MediaStream | null = null;
 let analysisVideo: HTMLVideoElement | null = null;
@@ -46,6 +51,112 @@ let pitchApplyQueue: Promise<{ ok: boolean; message: string }> = Promise.resolve
   message: '',
 });
 let lifecycleHandlersBound = false;
+let exportRecording: ExportStatePayload = { ...EMPTY_EXPORT_STATE };
+let pcmCapture: PcmCapture | null = null;
+let exportPort: chrome.runtime.Port | null = null;
+let exportProgressTimer: number | null = null;
+let exportOverlayHideTimer: number | null = null;
+let exportOverlayEl: HTMLElement | null = null;
+
+function isExportActive(): boolean {
+  return exportRecording.status === 'recording' || exportRecording.status === 'encoding';
+}
+
+function formatExportProgress(): string {
+  if (exportRecording.status === 'recording' && exportRecording.totalSec > 0) {
+    const mins = (n: number) => `${Math.floor(n / 60)}:${String(Math.floor(n % 60)).padStart(2, '0')}`;
+    return `Exporting ${mins(exportRecording.elapsedSec)} / ${mins(exportRecording.totalSec)}`;
+  }
+  return exportRecording.message ?? exportRecording.status;
+}
+
+function hideExportOverlay(delayMs = 0): void {
+  if (exportOverlayHideTimer !== null) {
+    window.clearTimeout(exportOverlayHideTimer);
+    exportOverlayHideTimer = null;
+  }
+
+  const remove = (): void => {
+    exportOverlayEl?.remove();
+    exportOverlayEl = null;
+  };
+
+  if (delayMs > 0) {
+    exportOverlayHideTimer = window.setTimeout(remove, delayMs);
+    return;
+  }
+
+  remove();
+}
+
+function syncExportOverlay(): void {
+  if (exportRecording.status === 'idle') {
+    hideExportOverlay();
+    return;
+  }
+
+  if (!exportOverlayEl) {
+    const overlay = document.createElement('div');
+    overlay.id = 'msc-export-overlay';
+    overlay.innerHTML = `
+      <p class="msc-export-text"></p>
+      <button type="button" class="msc-export-cancel">Cancel export</button>
+    `;
+    overlay.style.cssText = [
+      'position:fixed',
+      'bottom:24px',
+      'right:24px',
+      'z-index:999999',
+      'max-width:320px',
+      'padding:14px 16px',
+      'border-radius:10px',
+      'background:rgba(15,15,15,0.94)',
+      'color:#f1f1f1',
+      'font:500 13px/1.4 system-ui,sans-serif',
+      'box-shadow:0 8px 28px rgba(0,0,0,0.45)',
+      'border:1px solid rgba(62,166,255,0.35)',
+    ].join(';');
+    const textEl = overlay.querySelector<HTMLParagraphElement>('.msc-export-text');
+    if (textEl) {
+      textEl.style.cssText = 'margin:0 0 10px;';
+    }
+    const cancelBtn = overlay.querySelector<HTMLButtonElement>('.msc-export-cancel');
+    if (cancelBtn) {
+      cancelBtn.style.cssText = [
+        'border:1px solid #555',
+        'background:#222',
+        'color:#eee',
+        'border-radius:6px',
+        'padding:6px 10px',
+        'cursor:pointer',
+        'font:inherit',
+      ].join(';');
+      cancelBtn.addEventListener('click', () => {
+        void cancelAudioExport();
+      });
+    }
+    document.body.appendChild(overlay);
+    exportOverlayEl = overlay;
+  }
+
+  const textEl = exportOverlayEl.querySelector<HTMLParagraphElement>('.msc-export-text');
+  const cancelBtn = exportOverlayEl.querySelector<HTMLButtonElement>('.msc-export-cancel');
+  if (textEl) {
+    textEl.textContent = formatExportProgress();
+  }
+  if (cancelBtn) {
+    cancelBtn.hidden = !isExportActive() || exportRecording.status === 'encoding';
+  }
+
+  if (exportRecording.status === 'done' || exportRecording.status === 'error') {
+    hideExportOverlay(8000);
+    window.setTimeout(() => {
+      if (exportRecording.status === 'done' || exportRecording.status === 'error') {
+        exportRecording = { ...EMPTY_EXPORT_STATE };
+      }
+    }, 8000);
+  }
+}
 
 async function resumeAudioContext(): Promise<void> {
   if (!audioContext || audioContext.state === 'closed') {
@@ -96,6 +207,9 @@ async function handleVisibilityChange(): Promise<void> {
 
   if (document.hidden) {
     stopKeyAnalyzer();
+    if (isExportActive()) {
+      return;
+    }
     if (audioContext.state === 'running') {
       await audioContext.suspend();
     }
@@ -169,6 +283,7 @@ function buildStatePayload(): PlayerStatePayload {
       targetKey: keyState.targetKey ?? state.targetKey,
       manualKey: keyState.manualKey,
     },
+    export: { ...exportRecording },
   };
 }
 
@@ -354,6 +469,44 @@ async function ensureAudioGraph(video: HTMLVideoElement, pitchSemitones: number)
   if (keyDetectionEnabled) {
     startKeyAnalyzer();
   }
+}
+
+async function ensureExportAudioGraph(video: HTMLVideoElement, pitchSemitones: number): Promise<void> {
+  if (boundVideo === video && activeGraph && audioContext && audioContext.state !== 'closed') {
+    await resumeAudioContext();
+    activeGraph.setSemitones(pitchSemitones);
+    return;
+  }
+
+  try {
+    await ensureAudioGraph(video, pitchSemitones);
+    return;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn('[music-scale-changer] direct video hook failed, trying captureStream:', message);
+  }
+
+  teardownAnalysisTap();
+  if (boundVideo && boundVideo !== video) {
+    teardownAudioGraph();
+  }
+
+  const captureStream = (video as HTMLVideoElement & { captureStream?: () => MediaStream }).captureStream;
+  if (!captureStream) {
+    throw new Error('Cannot capture audio for export in this browser.');
+  }
+
+  const context = await ensureSharedAudioContext();
+  analysisStream = captureStream.call(video);
+  const streamSource = context.createMediaStreamSource(analysisStream);
+  mediaSource = streamSource;
+  boundVideo = video;
+  analysisVideo = video;
+
+  const { createPitchGraph } = await import('../shared/pitch-graph');
+  activeGraph = await createPitchGraph(streamSource, context, {
+    semitones: pitchSemitones,
+  });
 }
 
 async function syncAudioPipeline(video: HTMLVideoElement): Promise<void> {
@@ -624,6 +777,10 @@ export async function activate(): Promise<void> {
 }
 
 export function deactivate(releaseUi = true): void {
+  if (isExportActive()) {
+    return;
+  }
+
   keyDetectionEnabled = false;
   stopKeyAnalyzer();
 
@@ -645,6 +802,10 @@ export async function enableKeyDetection(): Promise<void> {
 }
 
 export function disableKeyDetection(): void {
+  if (isExportActive()) {
+    return;
+  }
+
   keyDetectionEnabled = false;
   stopKeyAnalyzer();
 
@@ -662,6 +823,303 @@ export function disableKeyDetection(): void {
   }
 }
 
+let exportVideo: HTMLVideoElement | null = null;
+let exportEndedHandler: (() => void) | null = null;
+let exportPauseHandler: (() => void) | null = null;
+let exportUserSeekHandler: (() => void) | null = null;
+
+function clearExportListeners(): void {
+  if (!exportVideo) {
+    return;
+  }
+  if (exportEndedHandler) {
+    exportVideo.removeEventListener('ended', exportEndedHandler);
+    exportEndedHandler = null;
+  }
+  if (exportPauseHandler) {
+    exportVideo.removeEventListener('pause', exportPauseHandler);
+    exportPauseHandler = null;
+  }
+  if (exportUserSeekHandler) {
+    exportVideo.removeEventListener('seeked', exportUserSeekHandler);
+    exportUserSeekHandler = null;
+  }
+}
+
+function seekVideoToStart(video: HTMLVideoElement): Promise<void> {
+  if (video.currentTime < 0.25) {
+    return Promise.resolve();
+  }
+
+  return new Promise((resolve) => {
+    const onSeeked = () => {
+      video.removeEventListener('seeked', onSeeked);
+      resolve();
+    };
+    video.addEventListener('seeked', onSeeked);
+    video.currentTime = 0;
+  });
+}
+
+function reportExportFailure(message: string): { ok: false; message: string } {
+  console.error('[music-scale-changer] export failed:', message);
+  exportRecording = {
+    status: 'error',
+    elapsedSec: 0,
+    totalSec: 0,
+    message,
+  };
+  syncExportOverlay();
+  return { ok: false, message };
+}
+
+function waitForVideoDuration(video: HTMLVideoElement, timeoutMs = 8000): Promise<number | null> {
+  if (Number.isFinite(video.duration) && video.duration > 0) {
+    return Promise.resolve(video.duration);
+  }
+
+  return new Promise((resolve) => {
+    const finish = (duration: number | null) => {
+      video.removeEventListener('loadedmetadata', onMetadata);
+      video.removeEventListener('durationchange', onMetadata);
+      window.clearTimeout(timer);
+      resolve(duration);
+    };
+
+    const onMetadata = () => {
+      if (Number.isFinite(video.duration) && video.duration > 0) {
+        finish(video.duration);
+      }
+    };
+
+    const timer = window.setTimeout(() => finish(null), timeoutMs);
+    video.addEventListener('loadedmetadata', onMetadata);
+    video.addEventListener('durationchange', onMetadata);
+    onMetadata();
+  });
+}
+
+function clearExportCapture(): void {
+  if (exportProgressTimer !== null) {
+    window.clearInterval(exportProgressTimer);
+    exportProgressTimer = null;
+  }
+
+  pcmCapture?.stop();
+  pcmCapture = null;
+
+  clearExportListeners();
+
+  try {
+    exportPort?.disconnect();
+  } catch {
+    // ignore
+  }
+  exportPort = null;
+}
+
+async function startAudioExport(kbps = DEFAULT_MP3_KBPS): Promise<{ ok: boolean; message: string }> {
+  await traceExport('page:startAudioExport');
+  if (exportRecording.status === 'recording' || exportRecording.status === 'encoding') {
+    return reportExportFailure('Export already in progress.');
+  }
+
+  await activate();
+
+  const video = getVideoElement();
+  if (!video) {
+    return reportExportFailure('No video found on this page.');
+  }
+
+  const duration = await waitForVideoDuration(video);
+  if (!duration || duration <= 0) {
+    return reportExportFailure('Video length not loaded yet — press Play once, then try again.');
+  }
+
+  if (duration > MAX_EXPORT_SECONDS) {
+    return reportExportFailure(
+      `Videos longer than ${MAX_EXPORT_SECONDS / 60} minutes are not supported yet.`,
+    );
+  }
+
+  await traceExport('page:duration-ok', `${duration}s`);
+
+  exportRecording = {
+    status: 'recording',
+    elapsedSec: 0,
+    totalSec: duration,
+    message: 'Preparing full-track export…',
+  };
+  syncExportOverlay();
+
+  try {
+    await ensureExportAudioGraph(video, currentPitchSemitones());
+    await traceExport('page:audio-graph-ready');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return reportExportFailure(`Pitch processing unavailable: ${message}`);
+  }
+
+  if (!activeGraph || !audioContext) {
+    return reportExportFailure('Pitch processing unavailable.');
+  }
+
+  const meta = getVideoMetadata();
+  const filename = buildMp3Filename(
+    meta?.title ?? 'youtube-audio',
+    state.semitones,
+    state.fineTuneCents,
+  );
+
+  await chrome.runtime.sendMessage({ type: 'OPEN_OFFSCREEN' } satisfies Message);
+  await traceExport('page:offscreen-open-requested');
+  const encodeBegin = (await chrome.runtime.sendMessage({
+    type: 'EXPORT_ENCODE_BEGIN',
+    payload: {
+      sampleRate: audioContext.sampleRate,
+      kbps,
+      filename,
+    },
+  } satisfies Message)) as { ok?: boolean; message?: string } | undefined;
+
+  if (!encodeBegin?.ok) {
+    await traceExport('page:encode-begin-failed', encodeBegin?.message ?? 'unknown');
+    return reportExportFailure(encodeBegin?.message ?? 'MP3 encoder failed to start.');
+  }
+
+  await traceExport('page:encode-begin-ok');
+  console.info('[music-scale-changer] MP3 encoder ready, starting capture');
+
+  exportPort = chrome.runtime.connect({ name: 'mp3-export' });
+  exportVideo = video;
+  exportRecording.message = 'Preparing full-track export…';
+  syncExportOverlay();
+
+  await seekVideoToStart(video);
+
+  pcmCapture = new PcmCapture();
+  pcmCapture.start(audioContext, activeGraph.output, (samples) => {
+    if (exportRecording.status !== 'recording' || video.paused) {
+      return;
+    }
+    exportPort?.postMessage({
+      type: 'pcm',
+      buffer: samples.buffer,
+      length: samples.length,
+    });
+  });
+
+  exportEndedHandler = () => {
+    void stopAudioExport();
+  };
+  video.addEventListener('ended', exportEndedHandler);
+
+  exportPauseHandler = () => {
+    if (exportRecording.status !== 'recording' || !video.paused) {
+      return;
+    }
+    void video.play().catch(() => {
+      void cancelAudioExport('Export stopped — video was paused.');
+    });
+  };
+  video.addEventListener('pause', exportPauseHandler);
+
+  exportUserSeekHandler = () => {
+    if (exportRecording.status !== 'recording') {
+      return;
+    }
+    void cancelAudioExport('Export stopped — video was seeked.');
+  };
+  video.addEventListener('seeked', exportUserSeekHandler);
+
+  exportRecording.message = 'Exporting pitch-shifted audio…';
+  syncExportOverlay();
+
+  try {
+    await video.play();
+  } catch {
+    await cancelAudioExport('Could not start playback for export.');
+    return reportExportFailure('Could not start playback for export.');
+  }
+
+  exportProgressTimer = window.setInterval(() => {
+    if (!exportVideo || exportRecording.status !== 'recording') {
+      return;
+    }
+    exportRecording.elapsedSec = exportVideo.currentTime;
+    syncExportOverlay();
+    if (exportRecording.elapsedSec >= MAX_EXPORT_SECONDS) {
+      void stopAudioExport();
+    }
+  }, 500);
+
+  return {
+    ok: true,
+    message: 'Exporting full track from the beginning — keep this tab open.',
+  };
+}
+
+async function stopAudioExport(): Promise<{ ok: boolean; message: string }> {
+  if (exportRecording.status !== 'recording') {
+    return { ok: false, message: 'No recording in progress.' };
+  }
+
+  exportRecording.status = 'encoding';
+  exportRecording.message = 'Encoding MP3…';
+  syncExportOverlay();
+
+  if (exportProgressTimer !== null) {
+    window.clearInterval(exportProgressTimer);
+    exportProgressTimer = null;
+  }
+
+  pcmCapture?.stop();
+  pcmCapture = null;
+
+  clearExportListeners();
+
+  exportPort?.postMessage({ type: 'end' });
+  try {
+    exportPort?.disconnect();
+  } catch {
+    // ignore
+  }
+  exportPort = null;
+  exportVideo = null;
+
+  return { ok: true, message: 'Encoding MP3…' };
+}
+
+async function cancelAudioExport(reason?: string): Promise<{ ok: boolean; message: string }> {
+  clearExportCapture();
+  exportRecording = {
+    status: 'error',
+    elapsedSec: 0,
+    totalSec: 0,
+    message: reason ?? 'Export cancelled.',
+  };
+  exportVideo = null;
+  syncExportOverlay();
+  return { ok: true, message: exportRecording.message ?? 'Export cancelled.' };
+}
+
+function handleExportResult(payload: { ok: boolean; message: string; filename?: string }): void {
+  exportRecording = {
+    status: payload.ok ? 'done' : 'error',
+    elapsedSec: exportRecording.elapsedSec,
+    totalSec: exportRecording.totalSec,
+    message: payload.message,
+  };
+  exportVideo = null;
+  syncExportOverlay();
+}
+
+chrome.runtime.onMessage.addListener((message: Message) => {
+  if (message.type === 'EXPORT_RESULT') {
+    handleExportResult(message.payload);
+  }
+});
+
 export function handleMessage(
   message: Message,
   sendResponse: (response?: unknown) => void,
@@ -677,7 +1135,9 @@ export function handleMessage(
   }
 
   if (message.type === 'DEACTIVATE') {
-    deactivate(message.payload.releaseUi ?? true);
+    if (!isExportActive()) {
+      deactivate(message.payload.releaseUi ?? true);
+    }
     sendResponse({ ok: true });
     return false;
   }
@@ -756,6 +1216,37 @@ export function handleMessage(
       .then((payload) => {
         sendResponse({ type: 'PITCH_RESULT', payload });
       });
+    return true;
+  }
+
+  if (message.type === 'START_AUDIO_EXPORT') {
+    void (async () => {
+      const { traceExport } = await import('../shared/export-trace');
+      await traceExport('page:received-start');
+      try {
+        const payload = await startAudioExport(message.payload.kbps);
+        await traceExport('page:start-result', payload.ok ? 'ok' : payload.message);
+        sendResponse({ type: 'EXPORT_RESULT', payload });
+      } catch (error: unknown) {
+        const text = error instanceof Error ? error.message : String(error);
+        await traceExport('page:start-threw', text);
+        sendResponse({ type: 'EXPORT_RESULT', payload: { ok: false, message: text } });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'STOP_AUDIO_EXPORT') {
+    void stopAudioExport().then((payload) => {
+      sendResponse({ type: 'EXPORT_RESULT', payload });
+    });
+    return true;
+  }
+
+  if (message.type === 'CANCEL_AUDIO_EXPORT') {
+    void cancelAudioExport(message.payload.reason).then((payload) => {
+      sendResponse({ type: 'EXPORT_RESULT', payload });
+    });
     return true;
   }
 

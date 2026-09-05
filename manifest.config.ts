@@ -31,7 +31,7 @@ export default defineManifest((env) => ({
   ],
   web_accessible_resources: [
     {
-      resources: ['assets/*', 'src/offscreen/offscreen.html'],
+      resources: ['assets/*', 'src/offscreen/offscreen.html', 'lame.min.js'],
       matches: ['*://*/*', ...YOUTUBE_HOST_MATCHES],
     },
   ],

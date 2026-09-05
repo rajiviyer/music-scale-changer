@@ -29,7 +29,17 @@ if (!window.__mscContentScriptLoaded) {
       return false;
     }
 
-    void loadBoot().then((boot) => boot.handleMessage(message, sendResponse));
+    void loadBoot()
+      .then((boot) => boot.handleMessage(message, sendResponse))
+      .catch((error: unknown) => {
+        const text = error instanceof Error ? error.message : String(error);
+        console.error('[music-scale-changer] content script boot failed:', text);
+        sendResponse(
+          message.type === 'START_AUDIO_EXPORT'
+            ? { type: 'EXPORT_RESULT', payload: { ok: false, message: text } }
+            : { ok: false, message: text },
+        );
+      });
     return true;
   });
 

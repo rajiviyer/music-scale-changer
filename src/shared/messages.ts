@@ -32,7 +32,23 @@ export interface PlayerStatePayload {
   audioMode: 'none' | 'direct' | 'tab_capture';
   statusMessage?: string;
   keyDetection: KeyDetectionPayload;
+  export: ExportStatePayload;
 }
+
+export type ExportStatus = 'idle' | 'recording' | 'encoding' | 'done' | 'error';
+
+export interface ExportStatePayload {
+  status: ExportStatus;
+  elapsedSec: number;
+  totalSec: number;
+  message?: string;
+}
+
+export const EMPTY_EXPORT_STATE: ExportStatePayload = {
+  status: 'idle',
+  elapsedSec: 0,
+  totalSec: 0,
+};
 
 /** @deprecated Phase 0 spike type — kept for tab capture responses */
 export interface SpikeResult {
@@ -65,7 +81,15 @@ export type Message =
   | { type: 'ACTIVATE' }
   | { type: 'DEACTIVATE'; payload: { releaseUi?: boolean } }
   | { type: 'ENABLE_KEY_DETECTION' }
-  | { type: 'DISABLE_KEY_DETECTION' };
+  | { type: 'DISABLE_KEY_DETECTION' }
+  | { type: 'START_AUDIO_EXPORT'; payload: { tabId: number; kbps?: number } }
+  | { type: 'STOP_AUDIO_EXPORT'; payload: { tabId: number } }
+  | { type: 'CANCEL_AUDIO_EXPORT'; payload: { tabId: number; reason?: string } }
+  | { type: 'EXPORT_RESULT'; payload: { ok: boolean; message: string; filename?: string } }
+  | { type: 'EXPORT_PCM_CHUNK'; payload: { buffer: ArrayBuffer; length: number } }
+  | { type: 'EXPORT_ENCODE_BEGIN'; payload: { sampleRate: number; kbps: number; filename: string } }
+  | { type: 'EXPORT_ENCODE_END' }
+  | { type: 'EXPORT_ENCODE_COMPLETE'; payload: { buffer: ArrayBuffer; filename: string } };
 
 export const CONNECTION_LABELS: Record<ConnectionState, string> = {
   idle: 'Waiting for YouTube player…',
