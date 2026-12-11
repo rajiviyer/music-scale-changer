@@ -1,6 +1,6 @@
 # Music Scale Changer
 
-Chrome extension (MV3) that **detects musical key**, **transposes YouTube audio in real time**, and **downloads the retuned audio (MP3) or video (MP4)**.
+Chrome extension (MV3) for music practice: it **detects a song's key**, **changes the key in real time** on YouTube and your own pages, and **saves practice versions (MP3 or MP4)** of music you own or have rights to.
 
 ## For users
 
@@ -14,9 +14,11 @@ Hand out the two zips that `pnpm package` writes to `release/`:
 | | Without companion | With companion (fast mode) |
 |---|---|---|
 | Live pitch / key change | ✅ | ✅ |
-| Download MP3 / MP4 | ✅ Recorded while the video plays (takes as long as the video; keep the tab open) | ✅ About a minute, full quality, popup can be closed |
+| Save MP3 / MP4 | ✅ Recorded while the video plays (takes as long as the video; keep the tab open) | ✅ About a minute, full quality, popup can be closed |
 
-The Chrome Web Store does not allow YouTube downloaders, so the extension is distributed as a zip.
+The extension is distributed as a zip (Load unpacked) rather than through the Chrome Web Store.
+
+Please use it only with music you own or have permission to use, and follow the terms of the sites you use it on.
 
 ### Changing key
 

@@ -6,14 +6,14 @@ What it does
 • Live key change: move a song up or down in semitones; the tempo stays the same
 • Fine-tune in cents, one-click reset, remembered for each song
 • Automatic key detection: pick the key you want and apply it in one click
-• Save your version as MP3 (audio) or MP4 (video)
-• Works on YouTube and on your own web pages
-• Optional fast mode (companion app for Windows; Mac and Linux coming soon): a full song ready in about a minute
+• Save a practice version as MP3 or MP4, from music you own or have rights to
+• Live key change on YouTube and on your own web pages
+• Optional fast mode (companion app for Windows; Mac and Linux coming soon): a practice version ready in about a minute
 
 How to install
 1. Download MusicScaleChanger-Extension.zip and unzip it.
 2. Open chrome://extensions, turn on Developer mode, click Load unpacked and choose the folder.
-3. Optional: unzip MusicScaleChanger-Companion.zip and double-click Install.cmd once for fast downloads.
+3. Optional: unzip MusicScaleChanger-Companion.zip and double-click Install.cmd once for faster saving.
 
 Chapters
 0:00 Too high to sing?
