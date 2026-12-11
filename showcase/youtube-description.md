@@ -1,6 +1,6 @@
 Change the key of any song while it plays, without changing its speed. Music Scale Changer is a free Chrome extension for singers, guitar and piano players, teachers, choirs and karaoke fans.
 
-▶ Get it: [DOWNLOAD LINK — add the release page link here]
+▶ Get it: https://github.com/rajiviyer/music-scale-changer/releases/latest
 
 What it does
 • Live key change: move a song up or down in semitones; the tempo stays the same
