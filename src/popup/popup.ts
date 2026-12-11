@@ -59,6 +59,7 @@ const exportProgressEl = document.querySelector<HTMLElement>('#export-progress')
 const exportProgressBarEl = document.querySelector<HTMLElement>('#export-progress-bar')!;
 const exportProgressPctEl = document.querySelector<HTMLElement>('#export-progress-pct')!;
 const exportTraceEl = document.querySelector<HTMLPreElement>('#export-trace')!;
+document.body.classList.toggle('debug', localStorage.getItem('msc-debug') === '1');
 const startExportBtn = document.querySelector<HTMLButtonElement>('#start-export')!;
 const fastModeRowEl = document.querySelector<HTMLElement>('#fast-mode-row')!;
 const fastModeEl = document.querySelector<HTMLInputElement>('#use-fast-mode')!;

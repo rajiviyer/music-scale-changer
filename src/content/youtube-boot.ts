@@ -270,7 +270,8 @@ function getVideoElement(): HTMLVideoElement | null {
 }
 
 function videoSourceUrl(video: HTMLVideoElement): URL | null {
-  const src = video.currentSrc || video.src || video.querySelector('source')?.src || '';
+  // The src attribute changes the moment a page switches videos; currentSrc follows a little later.
+  const src = (video.hasAttribute('src') ? video.src : '') || video.currentSrc || video.querySelector('source')?.src || '';
   if (!src) {
     return null;
   }
@@ -1344,6 +1345,12 @@ async function beginPlaythrough(
 
   exportPauseHandler = () => {
     if (exportRecording.status !== 'recording' || !video.paused) {
+      return;
+    }
+    // At the natural end the browser fires "pause" just before "ended". Finish here, before the
+    // page's own "ended" handler can load the next video (autoplay, playlists).
+    if (video.ended || (Number.isFinite(video.duration) && video.currentTime >= video.duration - 0.25)) {
+      void stopAudioExport();
       return;
     }
     void video.play().catch(() => {

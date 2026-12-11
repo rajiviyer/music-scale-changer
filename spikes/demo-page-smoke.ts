@@ -17,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const OUT_DIR = resolve(process.argv[2] ?? resolve(ROOT, '.spike-output/demo'));
-const DEMO_URL = process.env.DEMO_URL ?? 'http://localhost:5180/';
+const DEMO_URL = process.env.DEMO_URL ?? 'http://localhost:5180/#morning-light';
+const MEDIA = (slug: string): string => new URL(`media/${slug}.mp4`, DEMO_URL).href;
 const SKIP_FAST = process.env.SKIP_FAST === '1';
 
 function prepareExtension(): string {
@@ -72,6 +73,7 @@ async function main(): Promise<void> {
     const page = await context.newPage();
     page.on('console', (m) => m.text().includes('music-scale-changer') && log('[page]', m.text().slice(0, 160)));
     await page.goto(DEMO_URL);
+    await page.waitForFunction(() => Boolean(document.querySelector('video')?.currentSrc));
     await page.evaluate(() => document.querySelector('video')!.play());
     const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
     const extId = new URL(worker.url()).host;
@@ -88,8 +90,8 @@ async function main(): Promise<void> {
     await tabMessage(popup, { type: 'ENABLE_KEY_DETECTION' });
 
     const meta = (await state(popup)).video;
-    check('video found with page metadata', meta?.site === 'web' && meta.title === 'Demo song', meta);
-    check('direct file address for fast mode', meta?.sourceUrl === new URL('media/demo-song.mp4', DEMO_URL).href, meta?.sourceUrl);
+    check('video found with page metadata', meta?.site === 'web' && meta.title === 'Morning Light', meta);
+    check('direct file address for fast mode', meta?.sourceUrl === MEDIA('morning-light'), meta?.sourceUrl);
     check('audio not blocked (same site)', !meta?.audioBlockedReason, meta?.audioBlockedReason);
 
     // Key detection → target key.
@@ -137,7 +139,7 @@ async function main(): Promise<void> {
         await chrome.storage.session.remove('nativeExportState');
         await chrome.runtime.sendMessage({
           type: 'START_NATIVE_EXPORT',
-          payload: { url, format: 'mp4', semitones: 2, fineTuneCents: 0, filename: 'Demo_song_+2st.mp4' },
+          payload: { url, format: 'mp4', semitones: 2, fineTuneCents: 0, filename: 'Morning_Light_+2st.mp4' },
         });
         for (let i = 0; i < 180; i += 1) {
           const { nativeExportState: s } = await chrome.storage.session.get('nativeExportState');
@@ -151,6 +153,17 @@ async function main(): Promise<void> {
       }, meta.sourceUrl);
       check('fast mode MP4 from own page', fast.state?.status === 'done' && fast.dl === 'complete', fast);
     }
+
+    // Another song from the page's library: new video, key detection starts over.
+    await page.click('.card[data-slug="night-drive"]');
+    const switched = await waitFor(() => state(popup), (s) => s?.video?.title === 'Night Drive', 10_000);
+    check('switching songs updates the video', switched?.video?.sourceUrl === MEDIA('night-drive'), switched?.video);
+    await tabMessage(popup, { type: 'ENABLE_KEY_DETECTION' });
+    const second = await waitFor(() => state(popup), (s) => s?.keyDetection?.detectedKey === 'E minor', 40_000);
+    check('second song detected as E minor', second?.keyDetection?.detectedKey === 'E minor', second?.keyDetection);
+    check('second song starts at its own pitch (0)', second?.semitones === 0, { semitones: second?.semitones });
+    await page.click('.card[data-slug="morning-light"]');
+    await waitFor(() => state(popup), (s) => s?.video?.title === 'Morning Light', 10_000);
 
     // "Always enable on this site": registered script runs after reload, and the key is remembered.
     const site = await popup.evaluate((url) => chrome.runtime.sendMessage({ type: 'SET_SITE_ENABLED', payload: { url, enabled: true } }), DEMO_URL);
@@ -166,11 +179,12 @@ async function main(): Promise<void> {
 
     // Cross-origin video: page on 127.0.0.1 playing a file from localhost.
     await page.goto(DEMO_URL.replace('localhost', '127.0.0.1'));
+    await page.waitForFunction(() => Boolean(document.querySelector('video')?.currentSrc));
     await page.evaluate((src) => {
       const video = document.querySelector('video')!;
       video.src = src;
       return video.play();
-    }, new URL('media/demo-song.mp4', DEMO_URL).href);
+    }, MEDIA('morning-light'));
     await popup.evaluate(async () => {
       const [tab] = await chrome.tabs.query({ url: 'http://127.0.0.1/*' });
       await chrome.runtime.sendMessage({ type: 'ENSURE_CONTENT_SCRIPT', payload: { tabId: tab!.id! } });

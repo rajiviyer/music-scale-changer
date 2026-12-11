@@ -3,38 +3,268 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Demo song — Music Scale Changer</title>
+    <title>Practice Room — Song library</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2314b8a6'/%3E%3Cpath d='M12 22.5a3.5 3.5 0 1 1-2-3.16V8l12-3v12.5a3.5 3.5 0 1 1-2-3.16V9.6l-8 2v10.9z' fill='white'/%3E%3C/svg%3E" />
     <style>
-      :root { color-scheme: dark; }
+      :root {
+        --bg: #0d0f14;
+        --surface: #151821;
+        --surface-2: #1c2030;
+        --line: #262b3b;
+        --text: #eef0f6;
+        --muted: #9aa1b4;
+        --accent: #14b8a6;
+        --accent-2: #5eead4;
+        --radius: 16px;
+        color-scheme: dark;
+      }
+      * { box-sizing: border-box; }
       body {
         margin: 0;
-        min-height: 100vh;
-        display: grid;
-        place-items: center;
-        background: radial-gradient(circle at 30% 20%, #1f2a44, #0b0d12 60%);
-        color: #e8eaf0;
-        font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+        background: radial-gradient(1200px 600px at 80% -10%, rgba(20, 184, 166, 0.18), transparent 60%), var(--bg);
+        color: var(--text);
+        font: 15px/1.55 "Segoe UI", system-ui, -apple-system, sans-serif;
+        -webkit-font-smoothing: antialiased;
       }
-      main { width: min(960px, 92vw); }
-      h1 { margin: 0 0 4px; font-size: 1.8rem; font-weight: 650; }
-      p { margin: 0 0 18px; color: #9aa3b5; }
-      video {
-        width: 100%;
-        aspect-ratio: 16 / 9;
-        border-radius: 14px;
-        background: #000;
-        box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+      a { color: inherit; text-decoration: none; }
+      button { font: inherit; color: inherit; }
+
+      /* header */
+      .site-header {
+        position: sticky; top: 0; z-index: 10;
+        display: flex; align-items: center; gap: 36px;
+        padding: 14px 40px;
+        background: rgba(13, 15, 20, 0.8);
+        backdrop-filter: blur(14px);
+        border-bottom: 1px solid var(--line);
       }
-      footer { margin-top: 14px; font-size: 0.85rem; color: #6f7890; }
+      .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; letter-spacing: 0.2px; }
+      .brand svg { width: 30px; height: 30px; }
+      .nav { display: flex; gap: 26px; color: var(--muted); font-weight: 500; }
+      .nav a.active { color: var(--text); }
+      .nav a:hover { color: var(--text); }
+      .search {
+        margin-left: auto; display: flex; align-items: center; gap: 8px;
+        width: 280px; padding: 8px 14px; border-radius: 999px;
+        background: var(--surface); border: 1px solid var(--line); color: var(--muted);
+      }
+      .search input { all: unset; width: 100%; color: var(--text); }
+
+      main { max-width: 1320px; margin: 0 auto; padding: 28px 40px 60px; }
+
+      /* player + up next */
+      .stage { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 28px; }
+      .player video {
+        display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: var(--radius);
+        background: #000; box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5);
+      }
+      .now { margin-top: 18px; }
+      .eyebrow { color: var(--accent-2); font-size: 12px; font-weight: 700; letter-spacing: 1.4px; text-transform: uppercase; }
+      .now h1 { margin: 4px 0 2px; font-size: 30px; line-height: 1.2; font-weight: 700; }
+      .artist { color: var(--muted); }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+      .chip {
+        padding: 5px 12px; border-radius: 999px; font-size: 13px; font-weight: 600;
+        background: var(--surface-2); border: 1px solid var(--line); color: var(--text);
+      }
+      .chip.key { background: rgba(20, 184, 166, 0.16); border-color: rgba(20, 184, 166, 0.45); color: #ccfbf1; }
+      .blurb { color: var(--muted); max-width: 680px; margin: 0; }
+
+      .upnext {
+        background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius);
+        padding: 16px; align-self: start;
+      }
+      .upnext h2 { margin: 2px 6px 12px; font-size: 15px; font-weight: 700; }
+      .track {
+        display: grid; grid-template-columns: 112px 1fr; gap: 12px; align-items: center;
+        width: 100%; padding: 8px; border: 0; border-radius: 12px; background: none;
+        text-align: left; cursor: pointer;
+      }
+      .track:hover { background: var(--surface-2); }
+      .track.playing { background: rgba(20, 184, 166, 0.14); }
+      .thumb { position: relative; }
+      .thumb img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 8px; }
+      .thumb .time {
+        position: absolute; right: 5px; bottom: 5px; padding: 1px 6px; border-radius: 5px;
+        background: rgba(0, 0, 0, 0.75); font-size: 11px; font-weight: 600;
+      }
+      .track .t { font-weight: 600; line-height: 1.3; }
+      .track .m { color: var(--muted); font-size: 13px; }
+      .track.playing .t::before { content: "▶  "; color: var(--accent-2); font-size: 11px; }
+
+      /* library */
+      .library { margin-top: 48px; }
+      .library-head { display: flex; align-items: end; justify-content: space-between; gap: 20px; margin-bottom: 16px; }
+      .library-head h2 { margin: 0; font-size: 22px; }
+      .library-head p { margin: 2px 0 0; color: var(--muted); }
+      .filters { display: flex; gap: 8px; }
+      .filter {
+        padding: 6px 14px; border-radius: 999px; cursor: pointer;
+        background: var(--surface); border: 1px solid var(--line); color: var(--muted); font-weight: 600; font-size: 13px;
+      }
+      .filter.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+      .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
+      .card {
+        border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; cursor: pointer;
+        background: var(--surface); text-align: left; padding: 0; transition: transform 0.15s, border-color 0.15s;
+      }
+      .card:hover { transform: translateY(-3px); border-color: #3a4160; }
+      .card .thumb img { border-radius: 0; }
+      .card .play {
+        position: absolute; inset: 0; display: grid; place-items: center; opacity: 0; transition: opacity 0.15s;
+        background: rgba(0, 0, 0, 0.25);
+      }
+      .card:hover .play { opacity: 1; }
+      .card .play span {
+        width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center;
+        background: rgba(255, 255, 255, 0.92); color: #111; font-size: 18px; padding-left: 3px;
+      }
+      .card-body { padding: 12px 14px 14px; }
+      .card-body .t { font-weight: 700; }
+      .card-body .m { color: var(--muted); font-size: 13px; margin-top: 2px; }
+
+      .site-footer {
+        border-top: 1px solid var(--line); color: var(--muted); font-size: 13px;
+        padding: 22px 40px; display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap;
+      }
+      @media (max-width: 1000px) {
+        .stage { grid-template-columns: 1fr; }
+        .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .search { display: none; }
+      }
     </style>
   </head>
   <body>
+    <header class="site-header">
+      <a class="brand" href="#">
+        <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#14b8a6" /><path d="M12 22.5a3.5 3.5 0 1 1-2-3.16V8l12-3v12.5a3.5 3.5 0 1 1-2-3.16V9.6l-8 2v10.9z" fill="white" /></svg>
+        Practice Room
+      </a>
+      <nav class="nav">
+        <a class="active" href="#">Library</a>
+        <a href="#library">Browse</a>
+        <a href="#about">About</a>
+      </nav>
+      <label class="search">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+        <input id="search" placeholder="Search songs" autocomplete="off" />
+      </label>
+    </header>
+
     <main>
-      <h1>Demo song</h1>
-      <p>Play the video, then open Music Scale Changer from the toolbar to change its key or save it.</p>
-      <!-- Replace media/demo-song.mp4 with your own song (keep it on this same site). -->
-      <video src="media/demo-song.mp4" title="Demo song" controls preload="metadata" playsinline></video>
-      <footer>Music: generated demo progression in C major (no copyright).</footer>
+      <section class="stage">
+        <div class="player">
+          <video id="player" controls playsinline preload="metadata"></video>
+          <div class="now">
+            <div class="eyebrow">Now playing</div>
+            <h1 id="now-title">—</h1>
+            <div class="artist" id="now-artist"></div>
+            <div class="chips">
+              <span class="chip key" id="now-key"></span>
+              <span class="chip" id="now-bpm"></span>
+              <span class="chip" id="now-time"></span>
+            </div>
+            <p class="blurb" id="now-blurb"></p>
+          </div>
+        </div>
+        <aside class="upnext">
+          <h2>Up next</h2>
+          <div id="queue"></div>
+        </aside>
+      </section>
+
+      <section class="library" id="library">
+        <div class="library-head">
+          <div>
+            <h2>Practice library</h2>
+            <p>Original backing tracks in different keys. Play one, then change its key to suit your voice or instrument.</p>
+          </div>
+          <div class="filters" role="tablist">
+            <button class="filter on" data-mode="all">All</button>
+            <button class="filter" data-mode="major">Major</button>
+            <button class="filter" data-mode="minor">Minor</button>
+          </div>
+        </div>
+        <div class="grid" id="grid"></div>
+      </section>
     </main>
+
+    <footer class="site-footer" id="about">
+      <span>Practice Room — a demo library for trying Music Scale Changer.</span>
+      <span>All music on this page is original and was generated for this demo.</span>
+    </footer>
+
+    <script>
+      const player = document.getElementById('player');
+      const byId = (id) => document.getElementById(id);
+      const fmt = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+      let songs = [];
+      let current = null;
+      let mode = 'all';
+
+      function thumb(song, extra = '') {
+        return `<div class="thumb"><img src="${song.poster}" alt="" loading="lazy" /><span class="time">${fmt(song.seconds)}</span>${extra}</div>`;
+      }
+
+      function render() {
+        const query = byId('search').value.trim().toLowerCase();
+        const visible = songs.filter(
+          (s) => (mode === 'all' || s.key.endsWith(mode)) && (!query || `${s.title} ${s.key}`.toLowerCase().includes(query)),
+        );
+        byId('queue').innerHTML = songs
+          .map((s) => `<button class="track${s === current ? ' playing' : ''}" data-slug="${s.slug}">${thumb(s)}<div><div class="t">${s.title}</div><div class="m">${s.key} · ${Math.round(s.bpm)} BPM</div></div></button>`)
+          .join('');
+        byId('grid').innerHTML = visible
+          .map((s) => `<button class="card" data-slug="${s.slug}">${thumb(s, '<div class="play"><span>▶</span></div>')}<div class="card-body"><div class="t">${s.title}</div><div class="m">${s.key} · ${Math.round(s.bpm)} BPM · ${fmt(s.seconds)}</div></div></button>`)
+          .join('');
+      }
+
+      function select(song, autoplay) {
+        current = song;
+        player.src = song.video;
+        player.poster = song.poster;
+        player.title = song.title;
+        document.title = `${song.title} — Practice Room`;
+        byId('now-title').textContent = song.title;
+        byId('now-artist').textContent = song.artist;
+        byId('now-key').textContent = `Key: ${song.key}`;
+        byId('now-bpm').textContent = `${Math.round(song.bpm)} BPM`;
+        byId('now-time').textContent = fmt(song.seconds);
+        byId('now-blurb').textContent = song.blurb;
+        history.replaceState(null, '', `#${song.slug}`);
+        render();
+        if (autoplay) {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          void player.play().catch(() => undefined);
+        }
+      }
+
+      document.addEventListener('click', (event) => {
+        const item = event.target.closest('[data-slug]');
+        if (item) {
+          select(songs.find((s) => s.slug === item.dataset.slug), true);
+          return;
+        }
+        const filter = event.target.closest('.filter');
+        if (filter) {
+          mode = filter.dataset.mode;
+          document.querySelectorAll('.filter').forEach((f) => f.classList.toggle('on', f === filter));
+          render();
+        }
+      });
+      byId('search').addEventListener('input', render);
+      player.addEventListener('ended', () => {
+        const next = songs[(songs.indexOf(current) + 1) % songs.length];
+        select(next, true);
+      });
+
+      fetch('media/catalog.json')
+        .then((r) => r.json())
+        .then((list) => {
+          songs = list;
+          const fromHash = songs.find((s) => `#${s.slug}` === location.hash);
+          select(fromHash ?? songs[0], false);
+        });
+    </script>
   </body>
 </html>

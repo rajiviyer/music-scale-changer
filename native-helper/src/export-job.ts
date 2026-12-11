@@ -160,7 +160,8 @@ async function runExportJob(
     }
     job.status = 'downloading';
     const what = request.format === 'mp4' ? 'video' : 'audio';
-    job.message = `Downloading ${what} from YouTube…`;
+    const site = new URL(request.url).hostname.replace(/^www\./, '');
+    job.message = `Downloading ${what} from ${site}…`;
     job.progress = 5;
 
     const outputTemplate = join(jobDir, 'source.%(ext)s');
@@ -169,7 +170,7 @@ async function runExportJob(
       if (downloadMatch) {
         const pct = Number.parseFloat(downloadMatch[1]!);
         job.progress = Math.min(65, Math.round(5 + pct * 0.6));
-        job.message = `Downloading ${what} from YouTube… ${pct.toFixed(1)}%`;
+        job.message = `Downloading ${what} from ${site}… ${pct.toFixed(1)}%`;
         return;
       }
       if (line.includes('[ExtractAudio]')) {

@@ -36,7 +36,7 @@ Tick **Always enable on <site>** to have it start automatically there (Chrome as
 - Fast mode downloads the video file's own address. Streamed videos (no direct file) are recorded
   while they play instead.
 
-Try it with the demo page: `pnpm demo`, then open http://localhost:5180/.
+Try it with the demo page (a small song library): `pnpm demo:media` once (Python 3 with numpy, scipy, Pillow and tinysoundfont, plus ffmpeg; the free GeneralUser GS SoundFont is downloaded on first run), then `pnpm demo` and open http://localhost:5180/.
 
 ## Development
 
@@ -65,7 +65,8 @@ keep it safe. `node scripts/generate-extension-key.mjs --force` makes a new one,
 | `pnpm spike:key-detection` | Run key detection unit spike |
 | `pnpm spike:native-export` | Smoke test: export via the companion API |
 | `pnpm demo` | Serve the demo page on http://localhost:5180/ |
-| `pnpm demo:media` | Regenerate the copyright-free demo song (`demo/media/demo-song.mp4`, needs ffmpeg) |
+| `pnpm demo:media` | Compose four original demo songs and render their music videos into `demo/media/` |
+| `pnpm showcase:record` / `showcase:edit` | Film and edit the showcase video (see `showcase/README.md`) |
 | `tsx spikes/extension-download-smoke.ts` | Smoke test: both download paths in Chromium |
 | `tsx spikes/demo-page-smoke.ts` | Smoke test on the demo page: key detection, target key, all downloads, site toggle |
 

@@ -31,6 +31,19 @@ assert(semitones === 2, `Expected +2 semitones C→D, got ${semitones}`);
 
 assert(KEY_NAMES.length === 24, 'Expected 24 key labels');
 
+// Every key, not just C: a scale-shaped chroma (tonic strongest, then fifth and third) per key.
+for (const [index, name] of KEY_NAMES.entries()) {
+  const tonic = index % 12;
+  const steps = index < 12 ? [0, 2, 4, 5, 7, 9, 11] : [0, 2, 3, 5, 7, 8, 10];
+  const weights = [1, 0.5, 0.8, 0.5, 0.9, 0.5, 0.45];
+  const chroma = new Array<number>(12).fill(0.05);
+  steps.forEach((step, i) => (chroma[(tonic + step) % 12] = weights[i]));
+  const detected = estimateKeyFromChroma(chroma).key;
+  if (detected !== name) {
+    throw new Error(`Expected ${name}, detected ${detected}`);
+  }
+}
+
 console.log('Key detection spike passed.');
 console.log('Sample estimate:', cMajor);
 console.log('Next: integrate Meyda chroma in Phase 3; binary templates are not sufficient alone.');

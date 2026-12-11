@@ -17,7 +17,9 @@
     "package": "pnpm build && node scripts/package-release.mjs",
     "helper:exe": "node native-helper/scripts/build-exe.mjs",
     "demo": "node scripts/demo-server.mjs",
-    "demo:media": "node scripts/make-demo-media.mjs"
+    "demo:media": "python showcase/music/compose.py showcase/build/songs && python showcase/music/make_videos.py showcase/build/songs demo/media",
+    "showcase:record": "tsx showcase/video/record.ts",
+    "showcase:edit": "python showcase/video/voice.py showcase/video/narration.json showcase/build/voices/en_US-ryan-high.onnx showcase/build/voice && python showcase/video/compose.py"
   },
   "keywords": [
     "chrome-extension",

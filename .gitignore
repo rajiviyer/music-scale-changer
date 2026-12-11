@@ -9,3 +9,5 @@ keys/
 release/
 native-helper/build/
 demo/media/
+showcase/build/
+__pycache__/

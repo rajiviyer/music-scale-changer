@@ -393,3 +393,12 @@ button:disabled {
   font-size: 0.75rem;
   color: #ffb74d;
 }
+
+/* Debug output: shown only after localStorage.setItem('msc-debug', '1') in the popup's console. */
+body:not(.debug) .debug-only {
+  display: none;
+}
+
+.export-progress[hidden] {
+  display: none;
+}

@@ -1,0 +1,44 @@
+[
+  {"id": "hook", "lines": [
+    "Ever found the perfect song, only to discover it's just too high, or too low, for your voice?",
+    "What if you could change its key, right while it plays?"]},
+  {"id": "title", "lines": [
+    "This is Music Scale Changer: a Chrome extension that changes the key of a song, live."]},
+  {"id": "audience", "lines": [
+    "It's made for singers who want a song in their range.",
+    "For guitar and piano players who want to play along in a key they know.",
+    "For teachers and students practising by ear.",
+    "For choirs and bands rehearsing together.",
+    "And for anyone who loves karaoke."]},
+  {"id": "live", "lines": [
+    "Here's a song playing in the browser. I open Music Scale Changer and move the slider.",
+    "Up two semitones, and the whole song is higher.",
+    "Down three, and it's lower.",
+    "The tempo stays exactly the same. Only the key moves."]},
+  {"id": "memory", "lines": [
+    "Need something in between? Fine-tune in cents, to match an instrument that's slightly off.",
+    "One click on Reset brings back the original.",
+    "And it remembers your setting for each song, so next time it opens in your key."]},
+  {"id": "detect", "lines": [
+    "Don't know what key a song is in? You don't need to.",
+    "After a few seconds of listening, Music Scale Changer shows the key it detected, and how sure it is.",
+    "Now choose the key you want, say, D minor.",
+    "It shows the shift, down two semitones, and one click on Apply sets it."]},
+  {"id": "download", "lines": [
+    "It works on YouTube, and on your own web pages too, like this practice library.",
+    "Tick Always enable, and it starts there on its own.",
+    "Want to practise offline? Click Download MP3 for the audio, or Download MP4 to keep the video.",
+    "And here it is: the same video, now in my key."]},
+  {"id": "fast", "lines": [
+    "On its own, the extension records the song as it plays, so a download takes as long as the song.",
+    "For faster downloads, install the optional companion app once.",
+    "Chrome starts it automatically, and a full song is ready in about a minute.",
+    "The companion is available for Windows today, with Mac and Linux versions coming soon."]},
+  {"id": "recap", "lines": [
+    "Live key changes. Automatic key detection. MP3 and MP4 downloads.",
+    "On YouTube and on your own pages, all inside Chrome."]},
+  {"id": "cta", "lines": [
+    "The link to get Music Scale Changer is in the description.",
+    "Please use it with music you own or have permission to use.",
+    "If this helps your practice, subscribe, and tell me in the comments what you'll sing first."]}
+]

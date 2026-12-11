@@ -59,7 +59,7 @@
           <label class="key-field">
             <span>Song key</span>
             <select id="song-key">
-              <option value="">Detect automatically</option>
+              <option value="">Auto-detect</option>
             </select>
           </label>
           <label class="key-field">
@@ -97,8 +97,8 @@
           <span id="export-progress-pct" class="export-progress-pct">0%</span>
         </div>
         <p id="export-status" class="export-status">Ready — choose MP3 (audio only) or MP4 (video).</p>
-        <p class="export-status-label">Debug trace</p>
-        <pre id="export-trace" class="export-trace">(start a download to record steps here)</pre>
+        <p class="export-status-label debug-only">Debug trace</p>
+        <pre id="export-trace" class="export-trace debug-only">(start a download to record steps here)</pre>
         <div class="actions export-actions">
           <button id="start-export" type="button">Download MP3</button>
           <button id="start-video-export" type="button">Download MP4 (video)</button>

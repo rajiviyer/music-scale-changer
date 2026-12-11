@@ -74,14 +74,16 @@ export function estimateKeyFromChroma(chroma: number[]): KeyEstimate {
   for (let i = 0; i < 12; i += 1) {
     correlations.push({
       key: KEY_NAMES[i],
-      score: correlate(chroma, rotate(MAJOR_PROFILE, i)),
+      // Template for tonic i: profile[0] (the tonic weight) lands on pitch class i.
+      score: correlate(chroma, rotate(MAJOR_PROFILE, -i)),
     });
   }
 
   for (let i = 0; i < 12; i += 1) {
     correlations.push({
       key: KEY_NAMES[i + 12],
-      score: correlate(chroma, rotate(MINOR_PROFILE, i)),
+      // Template for tonic i: profile[0] (the tonic weight) lands on pitch class i.
+      score: correlate(chroma, rotate(MINOR_PROFILE, -i)),
     });
   }
 
