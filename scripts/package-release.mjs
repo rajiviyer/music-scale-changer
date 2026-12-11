@@ -7,7 +7,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -16,12 +16,15 @@ const helper = resolve(root, 'native-helper');
 const { id: extensionId } = JSON.parse(readFileSync(resolve(root, 'extension-identity.json'), 'utf8'));
 const hostName = /NATIVE_HOST_NAME = '([^']+)'/.exec(readFileSync(resolve(helper, 'src/config.ts'), 'utf8'))[1];
 
+// Windows' built-in tar (bsdtar) writes standard zips with forward slashes. Compress-Archive in
+// Windows PowerShell 5.1 writes backslashes, which unzip as flat files named "a\b" on Mac/Linux.
 function zip(folder) {
-  execFileSync('powershell', [
-    '-NoProfile',
-    '-Command',
-    `Compress-Archive -Path '${folder}\*' -DestinationPath '${folder}.zip' -Force`,
-  ], { stdio: 'inherit' });
+  rmSync(`${folder}.zip`, { force: true });
+  const tar = process.platform === 'win32' ? resolve(process.env.SystemRoot, 'System32', 'tar.exe') : 'bsdtar';
+  execFileSync(tar, ['-a', '-c', '-f', `${basename(folder)}.zip`, basename(folder)], {
+    cwd: dirname(folder),
+    stdio: 'inherit',
+  });
 }
 
 rmSync(release, { recursive: true, force: true });
