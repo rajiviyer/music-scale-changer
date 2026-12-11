@@ -652,6 +652,7 @@ def main() -> None:
     run(['-i', str(video_only), '-i', str(mix_path), '-map', '0:v', '-map', '1:a', '-c:v', 'copy',
          '-af', 'loudnorm=I=-14:TP=-1.5:LRA=11', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-shortest',
          '-movflags', '+faststart', str(final)])
+    upload_master(final)
 
     def ts(t: float) -> str:
         ms = int(round(t * 1000))
@@ -678,5 +679,19 @@ def main() -> None:
     print('\n'.join(chapters))
 
 
+def upload_master(final: Path) -> Path:
+    """A 4K copy for YouTube. YouTube compresses 1080p uploads hard, which blurs the popup's small
+    text; 4K uploads get its better codec and several times the bitrate, even when watched at 1080p."""
+    out = final.with_name(final.stem + '-4k.mp4')
+    run(['-i', str(final), '-map', '0', '-vf', 'scale=3840:2160:flags=lanczos,format=yuv420p',
+         '-c:v', 'libx264', '-preset', 'slow', '-crf', '16', '-r', str(FPS),
+         '-colorspace', 'bt709', '-color_primaries', 'bt709', '-color_trc', 'bt709', '-color_range', 'tv',
+         '-c:a', 'copy', '-movflags', '+faststart', str(out)])
+    return out
+
+
 if __name__ == '__main__':
-    main()
+    if sys.argv[1:] == ['--upload-master']:
+        print(upload_master(OUT / 'music-scale-changer-showcase.mp4'))
+    else:
+        main()
