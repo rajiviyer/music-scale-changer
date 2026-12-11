@@ -9,7 +9,15 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "spike:key-detection": "tsx spikes/key-detection-spike.ts",
-    "spike:bundle-sizes": "tsx spikes/bundle-sizes.ts"
+    "spike:bundle-sizes": "tsx spikes/bundle-sizes.ts",
+    "spike:youtube-hook": "tsx spikes/youtube-audio-hook-smoke.ts",
+    "spike:native-export": "tsx spikes/native-export-smoke.ts",
+    "helper": "pnpm --dir native-helper install && pnpm --dir native-helper start",
+    "helper:check": "pnpm --dir native-helper check-tools",
+    "package": "pnpm build && node scripts/package-release.mjs",
+    "helper:exe": "node native-helper/scripts/build-exe.mjs",
+    "demo": "node scripts/demo-server.mjs",
+    "demo:media": "node scripts/make-demo-media.mjs"
   },
   "keywords": [
     "chrome-extension",
@@ -23,6 +31,7 @@
     "@crxjs/vite-plugin": "^2.4.0",
     "@types/chrome": "^0.1.42",
     "@types/node": "^25.9.1",
+    "playwright": "^1.55.0",
     "tsx": "^4.21.0",
     "typescript": "^6.0.3",
     "vite": "^6.4.3"

@@ -38,6 +38,51 @@ export function isYouTubeWatchUrl(url?: string): boolean {
   }
 }
 
+export type PageKind = 'youtube' | 'web' | 'unsupported';
+
+/**
+ * YouTube watch/Shorts pages, or any ordinary web page (your own site, localhost, a local file).
+ * Other YouTube pages (home, search) and browser/extension pages are unsupported.
+ */
+export function getPageKind(url?: string): PageKind {
+  if (!url) {
+    return 'unsupported';
+  }
+  if (isYouTubeWatchUrl(url)) {
+    return 'youtube';
+  }
+  try {
+    const { protocol, hostname } = new URL(url);
+    if (isYouTubeHost(url) || hostname === 'chromewebstore.google.com' || hostname === 'chrome.google.com') {
+      return 'unsupported';
+    }
+    return protocol === 'http:' || protocol === 'https:' || protocol === 'file:' ? 'web' : 'unsupported';
+  } catch {
+    return 'unsupported';
+  }
+}
+
+export function isSupportedPage(url?: string): boolean {
+  return getPageKind(url) !== 'unsupported';
+}
+
+/** Match pattern covering every page of a site (all ports), for "always enable on this site". */
+export function siteMatchPattern(url: string): string | null {
+  try {
+    const { protocol, hostname } = new URL(url);
+    if (protocol !== 'http:' && protocol !== 'https:') {
+      return null;
+    }
+    return `${protocol}//${hostname}/*`;
+  } catch {
+    return null;
+  }
+}
+
+export function siteScriptId(pattern: string): string {
+  return `msc-site:${pattern}`;
+}
+
 export function isYouTubeHost(url?: string): boolean {
   if (!url) {
     return false;
@@ -76,17 +121,55 @@ export async function pingContentScript(tabId: number): Promise<boolean> {
   }
 }
 
+/** The built content-script files (also used to enable the extension on other sites). */
+export function contentScriptFiles(): string[] {
+  const manifest = chrome.runtime.getManifest();
+  return (
+    manifest.content_scripts?.find((entry) => entry.matches?.some((match) => match.includes('/watch')))?.js ?? []
+  );
+}
+
+export interface SiteStatus {
+  /** null when the page can't be remembered (e.g. a local file). */
+  pattern: string | null;
+  enabled: boolean;
+}
+
+export async function getSiteStatus(url: string): Promise<SiteStatus> {
+  const pattern = siteMatchPattern(url);
+  if (!pattern) {
+    return { pattern: null, enabled: false };
+  }
+  const scripts = await chrome.scripting.getRegisteredContentScripts({ ids: [siteScriptId(pattern)] });
+  return { pattern, enabled: scripts.length > 0 };
+}
+
+/** Run the content script on every page of this site from now on (permission is requested by the popup). */
+export async function setSiteEnabled(url: string, enabled: boolean): Promise<SiteStatus> {
+  const pattern = siteMatchPattern(url);
+  if (!pattern) {
+    return { pattern: null, enabled: false };
+  }
+  const id = siteScriptId(pattern);
+  const existing = await chrome.scripting.getRegisteredContentScripts({ ids: [id] });
+  if (enabled && existing.length === 0) {
+    await chrome.scripting.registerContentScripts([
+      { id, matches: [pattern], js: contentScriptFiles(), runAt: 'document_idle', persistAcrossSessions: true },
+    ]);
+  } else if (!enabled && existing.length > 0) {
+    await chrome.scripting.unregisterContentScripts({ ids: [id] });
+  }
+  return { pattern, enabled };
+}
+
 export async function ensureYouTubeContentScript(tabId: number): Promise<boolean> {
   if (await pingContentScript(tabId)) {
     return true;
   }
 
-  const manifest = chrome.runtime.getManifest();
-  const files = manifest.content_scripts?.find((entry) =>
-    entry.matches?.some((match) => match.includes('/watch')),
-  )?.js;
+  const files = contentScriptFiles();
 
-  if (!files?.length) {
+  if (!files.length) {
     return false;
   }
 
@@ -99,5 +182,12 @@ export async function ensureYouTubeContentScript(tabId: number): Promise<boolean
     return false;
   }
 
-  return pingContentScript(tabId);
+  // The injected loader imports the real script asynchronously; give it a moment to start listening.
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    if (await pingContentScript(tabId)) {
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return false;
 }

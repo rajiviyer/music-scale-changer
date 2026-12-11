@@ -18,6 +18,14 @@
         <p id="video-channel" class="video-channel"></p>
       </section>
 
+      <section class="card site-card" id="site-section" hidden>
+        <label id="site-always-row" class="fast-mode-row">
+          <input id="site-always" type="checkbox" />
+          <span>Always enable on <strong id="site-host"></strong></span>
+        </label>
+        <p id="site-hint" class="site-hint" hidden></p>
+      </section>
+
       <section class="card controls" id="pitch-controls" hidden>
         <div class="transposition-row">
           <span class="label">Transposition</span>
@@ -47,22 +55,53 @@
           <p id="detected-key-value" class="detected-key-value">—</p>
           <p id="detected-key-status" class="detected-key-status">Play video to analyze key</p>
         </div>
+        <div class="key-controls">
+          <label class="key-field">
+            <span>Song key</span>
+            <select id="song-key">
+              <option value="">Detect automatically</option>
+            </select>
+          </label>
+          <label class="key-field">
+            <span>Change to</span>
+            <select id="target-key">
+              <option value="">Choose a key…</option>
+            </select>
+          </label>
+        </div>
+        <p id="key-shift" class="key-shift"></p>
+        <div class="actions">
+          <button id="apply-target-key" type="button" disabled>Apply target key</button>
+        </div>
       </section>
 
       <section class="card" id="export-section" hidden>
-        <h2 class="section-title">Download MP3</h2>
+        <h2 class="section-title">Download</h2>
         <p class="export-disclaimer">
-          For personal practice only. You are responsible for complying with YouTube&apos;s terms and copyright.
+          For personal practice only. Only download music you own or are allowed to copy.
         </p>
-        <p class="export-hint">
-          Exports the full track from the beginning at your current transposition. The video will play through automatically — keep this tab open until the download starts (max 15 minutes).
+        <p id="helper-status" class="helper-status">Checking for the companion app…</p>
+        <label id="fast-mode-row" class="fast-mode-row" hidden>
+          <input id="use-fast-mode" type="checkbox" checked />
+          Use fast mode (companion app)
+        </label>
+        <p class="export-hint" id="export-hint" hidden>
+          Want downloads in about a minute? Install the free companion app: unzip
+          <strong>MusicScaleChanger-Companion.zip</strong> and double-click <strong>Install.cmd</strong> (one time only).
         </p>
         <p class="export-status-label">Export status</p>
-        <p id="export-status" class="export-status">Ready — click Download MP3 below.</p>
+        <div id="export-progress" class="export-progress" hidden>
+          <div class="export-progress-track">
+            <div id="export-progress-bar" class="export-progress-bar"></div>
+          </div>
+          <span id="export-progress-pct" class="export-progress-pct">0%</span>
+        </div>
+        <p id="export-status" class="export-status">Ready — choose MP3 (audio only) or MP4 (video).</p>
         <p class="export-status-label">Debug trace</p>
-        <pre id="export-trace" class="export-trace">(click Download MP3 to record steps here)</pre>
+        <pre id="export-trace" class="export-trace">(start a download to record steps here)</pre>
         <div class="actions export-actions">
           <button id="start-export" type="button">Download MP3</button>
+          <button id="start-video-export" type="button">Download MP4 (video)</button>
           <button id="cancel-export" type="button" hidden>Cancel</button>
         </div>
       </section>

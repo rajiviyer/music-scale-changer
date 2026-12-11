@@ -1,0 +1,19 @@
+{
+  "name": "music-scale-changer-helper",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Local companion: yt-dlp download + ffmpeg pitch shift for Music Scale Changer",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "tsx src/server.ts",
+    "check-tools": "tsx src/check-tools.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.1",
+    "esbuild": "^0.28.2",
+    "postject": "1.0.0-alpha.6",
+    "tsx": "^4.21.0",
+    "typescript": "^6.0.3"
+  }
+}

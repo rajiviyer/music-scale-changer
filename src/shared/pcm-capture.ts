@@ -13,7 +13,7 @@ export class PcmCapture {
   ): void {
     this.stop();
 
-    const processor = audioContext.createScriptProcessor(4096, 2, 1);
+    const processor = audioContext.createScriptProcessor(4096, 1, 1);
     const silentGain = audioContext.createGain();
     silentGain.gain.value = 0;
 

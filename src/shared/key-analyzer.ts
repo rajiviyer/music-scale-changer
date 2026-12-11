@@ -17,14 +17,19 @@ export interface KeyDetectionState {
 }
 
 const LOW_CONFIDENCE = 0.12;
-const HYSTERESIS = 0.04;
+/** A new key must fit better than the current answer by this much (correlation) to replace it. */
+const SWITCH_MARGIN = 0.02;
 const ANALYSIS_INTERVAL_MS = 2500;
-const MIN_BUFFERS = 6;
+/** About 8 s of audio before the first answer; two or three chords are not enough to tell. */
+const MIN_BUFFERS = 20;
+/** Share of accumulated chroma kept at each analysis: about 17 s of memory. */
+const CHROMA_DECAY = 0.85;
 const BUFFER_SIZE = 8192;
 const SAMPLE_INTERVAL_MS = 400;
 
 export class KeyAnalyzer {
   private analyser: AnalyserNode | null = null;
+  private source: AudioNode | null = null;
   private timeDomainBuffer: Float32Array<ArrayBuffer> | null = null;
   private sampleTimer: number | null = null;
   private active = false;
@@ -37,12 +42,14 @@ export class KeyAnalyzer {
   private manualKey?: KeyName;
 
   start(audioContext: AudioContext, source: AudioNode): void {
+    // Already listening to this audio: keep what has been heard so far (and the detected key).
+    if (this.active && this.source === source) {
+      return;
+    }
+    // Restarting on a new audio node of the same song (e.g. after a pitch change rebuilds the
+    // graph) keeps the key heard so far; clearDetection() starts over for a different song.
     this.stop();
-    this.chromaSum.fill(0);
-    this.chromaCount = 0;
-    this.lastAnalysisAt = 0;
-    this.stableKey = null;
-    this.stableConfidence = 0;
+    this.source = source;
 
     Meyda.bufferSize = BUFFER_SIZE;
     Meyda.sampleRate = audioContext.sampleRate;
@@ -72,6 +79,7 @@ export class KeyAnalyzer {
     }
 
     this.analyser = null;
+    this.source = null;
     this.timeDomainBuffer = null;
     this.active = false;
   }
@@ -84,6 +92,16 @@ export class KeyAnalyzer {
     this.stableConfidence = 0;
     this.manualKey = undefined;
     this.targetKey = undefined;
+  }
+
+  /** Forget what was heard (a different song is playing); keeps listening if running. */
+  clearDetection(): void {
+    this.chromaSum.fill(0);
+    this.chromaCount = 0;
+    this.lastAnalysisAt = 0;
+    this.stableKey = null;
+    this.stableConfidence = 0;
+    this.manualKey = undefined;
   }
 
   setTargetKey(key: KeyName | undefined): void {
@@ -170,19 +188,27 @@ export class KeyAnalyzer {
     const average = this.chromaSum.map((value) => value / this.chromaCount);
     this.applyEstimate(estimateKeyFromChroma(average));
 
-    this.chromaSum = this.chromaSum.map((value) => value * 0.6);
-    this.chromaCount = Math.max(1, Math.floor(this.chromaCount * 0.6));
+    this.chromaSum = this.chromaSum.map((value) => value * CHROMA_DECAY);
+    this.chromaCount = Math.max(1, Math.floor(this.chromaCount * CHROMA_DECAY));
   }
 
   private applyEstimate(estimate: KeyEstimate): void {
-    const { key, confidence } = estimate;
-    if (
-      !this.stableKey ||
-      key === this.stableKey ||
-      confidence > this.stableConfidence + HYSTERESIS
-    ) {
+    const { key, confidence, correlations } = estimate;
+    if (!this.stableKey || key === this.stableKey) {
       this.stableKey = key;
       this.stableConfidence = confidence;
+      return;
+    }
+    // Keep the current answer unless the new key now clearly fits better (avoids flicker),
+    // comparing how well each fits the music heard so far, not an old confidence value.
+    const stableScore = correlations.find((entry) => entry.key === this.stableKey)?.score;
+    const topScore = correlations[0]?.score ?? 0;
+    if (stableScore === undefined || topScore - stableScore > SWITCH_MARGIN) {
+      this.stableKey = key;
+      this.stableConfidence = confidence;
+    } else {
+      // Contested: keep the key but report it as uncertain.
+      this.stableConfidence = 0;
     }
   }
 }
