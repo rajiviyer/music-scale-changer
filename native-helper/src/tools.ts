@@ -1,4 +1,7 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { readFile, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 export interface ToolPaths {
   ytdlp: string;
@@ -6,23 +9,37 @@ export interface ToolPaths {
   ffprobe: string;
 }
 
-async function resolveExecutable(command: string, versionArgs: string[]): Promise<string | null> {
-  return new Promise((resolve) => {
-    const child = spawn(command, versionArgs, {
-      stdio: 'ignore',
-      shell: process.platform === 'win32',
-      windowsHide: true,
+const EXE = process.platform === 'win32' ? '.exe' : '';
+
+/**
+ * Folder holding the companion's own copies of yt-dlp/ffmpeg.
+ * Installed companion: `<install dir>/bin` next to the executable. Override with MSC_TOOLS_DIR.
+ */
+export function bundledToolsDir(): string {
+  return process.env.MSC_TOOLS_DIR ?? join(dirname(process.execPath), 'bin');
+}
+
+async function resolveExecutable(name: string, versionArgs: string[]): Promise<string | null> {
+  const bundled = join(bundledToolsDir(), `${name}${EXE}`);
+  const candidates = existsSync(bundled) ? [bundled, `${name}${EXE}`] : [`${name}${EXE}`];
+  for (const candidate of candidates) {
+    const ok = await new Promise<boolean>((resolve) => {
+      const child = spawn(candidate, versionArgs, { stdio: 'ignore', windowsHide: true });
+      child.on('error', () => resolve(false));
+      child.on('close', (code) => resolve(code === 0));
     });
-    child.on('error', () => resolve(null));
-    child.on('close', (code) => resolve(code === 0 ? command : null));
-  });
+    if (ok) {
+      return candidate;
+    }
+  }
+  return null;
 }
 
 export async function findTools(): Promise<ToolPaths | null> {
   const [ytdlp, ffmpeg, ffprobe] = await Promise.all([
-    resolveExecutable(process.platform === 'win32' ? 'yt-dlp.exe' : 'yt-dlp', ['--version']),
-    resolveExecutable(process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg', ['-version']),
-    resolveExecutable(process.platform === 'win32' ? 'ffprobe.exe' : 'ffprobe', ['-version']),
+    resolveExecutable('yt-dlp', ['--version']),
+    resolveExecutable('ffmpeg', ['-version']),
+    resolveExecutable('ffprobe', ['-version']),
   ]);
 
   if (!ytdlp || !ffmpeg || !ffprobe) {
@@ -32,15 +49,46 @@ export async function findTools(): Promise<ToolPaths | null> {
   return { ytdlp, ffmpeg, ffprobe };
 }
 
+const UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * YouTube changes often and old yt-dlp versions stop working. When the companion
+ * owns its yt-dlp copy, self-update it at most once a day (best effort, in the background).
+ */
+export async function updateBundledYtdlp(log: (...args: unknown[]) => void): Promise<void> {
+  const ytdlp = join(bundledToolsDir(), `yt-dlp${EXE}`);
+  if (!existsSync(ytdlp)) {
+    return;
+  }
+  const stampFile = join(bundledToolsDir(), '.yt-dlp-last-update');
+  const last = Number.parseInt(await readFile(stampFile, 'utf8').catch(() => '0'), 10) || 0;
+  if (Date.now() - last < UPDATE_INTERVAL_MS) {
+    return;
+  }
+  try {
+    await runCommand(ytdlp, ['-U']);
+    await writeFile(stampFile, String(Date.now()));
+    log('[music-scale-changer-helper] yt-dlp update check done.');
+  } catch (error) {
+    log('[music-scale-changer-helper] yt-dlp update failed:', error instanceof Error ? error.message : error);
+  }
+}
+
 export function runCommand(
   command: string,
   args: string[],
-  options: { cwd?: string; onStdout?: (chunk: string) => void; onStderr?: (chunk: string) => void } = {},
+  options: {
+    cwd?: string;
+    signal?: AbortSignal;
+    onStdout?: (chunk: string) => void;
+    onStderr?: (chunk: string) => void;
+  } = {},
 ): Promise<void> {
   return new Promise((resolve, reject) => {
+    // No shell: paths with spaces and URLs with '&' are passed through untouched.
     const child = spawn(command, args, {
       cwd: options.cwd,
-      shell: process.platform === 'win32',
+      signal: options.signal,
       windowsHide: true,
     });
 
@@ -63,10 +111,7 @@ export function runCommand(
 
 export async function runCommandOutput(command: string, args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      shell: process.platform === 'win32',
-      windowsHide: true,
-    });
+    const child = spawn(command, args, { windowsHide: true });
 
     let stdout = '';
     let stderr = '';

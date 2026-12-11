@@ -22,7 +22,16 @@ export function pitchSuffix(semitones: number, fineTuneCents: number): string {
 }
 
 export function buildMp3Filename(title: string, semitones: number, fineTuneCents: number): string {
-  return `${sanitizeExportBasename(title)}_${pitchSuffix(semitones, fineTuneCents)}.mp3`;
+  return buildExportFilename(title, semitones, fineTuneCents, 'mp3');
+}
+
+export function buildExportFilename(
+  title: string,
+  semitones: number,
+  fineTuneCents: number,
+  extension: 'mp3' | 'mp4' | 'webm',
+): string {
+  return `${sanitizeExportBasename(title)}_${pitchSuffix(semitones, fineTuneCents)}.${extension}`;
 }
 
 export function float32ToInt16(samples: Float32Array): Int16Array {
@@ -47,9 +56,30 @@ export function arrayBufferToBase64(buffer: ArrayBuffer): string {
   return btoa(binary);
 }
 
+export function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+/*
+ * Extension messages (runtime ports and sendMessage) are JSON-serialised: an ArrayBuffer or
+ * typed array arrives as {}. Binary data crosses as base64 text instead.
+ */
+export function float32ToBase64(samples: Float32Array): string {
+  return arrayBufferToBase64(new Uint8Array(samples.buffer, samples.byteOffset, samples.byteLength).slice().buffer);
+}
+
+export function base64ToFloat32(base64: string): Float32Array {
+  const bytes = base64ToBytes(base64);
+  return new Float32Array(bytes.buffer, 0, Math.floor(bytes.byteLength / 4));
+}
+
 /** Service-worker-safe MP3 download (no URL.createObjectURL). */
-export async function downloadMp3Buffer(buffer: ArrayBuffer, filename: string): Promise<void> {
-  const base64 = arrayBufferToBase64(buffer);
+export async function downloadMp3Base64(base64: string, filename: string): Promise<void> {
   const url = `data:audio/mpeg;base64,${base64}`;
   await chrome.downloads.download({
     url,

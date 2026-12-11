@@ -1,12 +1,19 @@
 import {
-  cancelNativeExportJob,
-  checkNativeHelperHealth,
-} from '../shared/native-helper-client';
+  cancelNativeExport,
+  getCompanionStatus,
+  recoverInterruptedExport,
+  runNativeExport,
+} from './native-companion';
 import type { Message } from '../shared/messages';
 import { traceExport } from '../shared/export-trace';
-import { downloadMp3Buffer } from '../shared/export-utils';
+import { downloadMp3Base64 } from '../shared/export-utils';
 import { effectivePitchSemitones } from '../shared/storage';
-import { ensureYouTubeContentScript, isYouTubeWatchUrl } from '../shared/content-script';
+import {
+  ensureYouTubeContentScript,
+  getSiteStatus,
+  isYouTubeWatchUrl,
+  setSiteEnabled,
+} from '../shared/content-script';
 
 const OFFSCREEN_URL = 'src/offscreen/offscreen.html';
 
@@ -252,7 +259,7 @@ chrome.runtime.onMessage.addListener((message: Message, sender, sendResponse) =>
     void (async () => {
       try {
         await traceExport('sw:encode-complete', message.payload.filename);
-        await downloadMp3Buffer(message.payload.buffer, message.payload.filename);
+        await downloadMp3Base64(message.payload.base64, message.payload.filename);
         if (tabId) {
           await notifyExportTab(tabId, {
             ok: true,
@@ -286,23 +293,32 @@ chrome.runtime.onMessage.addListener((message: Message, sender, sendResponse) =>
     return true;
   }
 
-  if (message.type === 'CHECK_NATIVE_HELPER') {
-    void checkNativeHelperHealth().then((health) => {
-      sendResponse({
-        type: 'NATIVE_HELPER_STATUS',
-        payload: health,
-      } satisfies Message);
-    });
+  if (message.type === 'GET_SITE_STATUS') {
+    void getSiteStatus(message.payload.url).then(sendResponse, () => sendResponse({ pattern: null, enabled: false }));
     return true;
   }
 
+  if (message.type === 'SET_SITE_ENABLED') {
+    void setSiteEnabled(message.payload.url, message.payload.enabled).then(sendResponse, (error: unknown) =>
+      sendResponse({ error: error instanceof Error ? error.message : String(error) }),
+    );
+    return true;
+  }
+
+  if (message.type === 'GET_COMPANION_STATUS') {
+    void getCompanionStatus().then(sendResponse);
+    return true;
+  }
+
+  if (message.type === 'START_NATIVE_EXPORT') {
+    // Runs in the background; the popup follows progress via chrome.storage.session.
+    void runNativeExport(message.payload);
+    sendResponse({ ok: true });
+    return false;
+  }
+
   if (message.type === 'CANCEL_NATIVE_EXPORT') {
-    void (async () => {
-      if (message.payload?.jobId) {
-        await cancelNativeExportJob(message.payload.jobId).catch(() => undefined);
-      }
-      sendResponse({ ok: true });
-    })();
+    void cancelNativeExport().then(() => sendResponse({ ok: true }));
     return true;
   }
 
@@ -355,6 +371,26 @@ chrome.runtime.onConnect.addListener((port) => {
     }
   })();
 });
+
+// "Always enable on this site": the popup asks for the site permission; register (or drop) the
+// content script here too, in case the popup closed while Chrome showed the permission prompt.
+const SITE_PATTERN = /^https?:\/\/[^/*]+\/\*$/;
+chrome.permissions.onAdded.addListener(({ origins }) => {
+  for (const pattern of origins ?? []) {
+    if (SITE_PATTERN.test(pattern) && !pattern.includes('youtube.com')) {
+      void setSiteEnabled(pattern, true).catch(() => undefined);
+    }
+  }
+});
+chrome.permissions.onRemoved.addListener(({ origins }) => {
+  for (const pattern of origins ?? []) {
+    if (SITE_PATTERN.test(pattern)) {
+      void setSiteEnabled(pattern, false).catch(() => undefined);
+    }
+  }
+});
+
+void recoverInterruptedExport();
 
 void ensureOffscreenDocument().catch((error) => {
   console.warn('[music-scale-changer] offscreen warmup failed:', error);

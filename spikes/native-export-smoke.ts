@@ -15,6 +15,7 @@ const ROOT = resolve(__dirname, '..');
 const EXTENSION_PATH = resolve(ROOT, 'dist');
 const PROFILE_DIR = resolve(ROOT, '.playwright-profile');
 const YOUTUBE_URL = process.env.YOUTUBE_URL ?? 'https://www.youtube.com/watch?v=tegg6E8D-HE';
+const EXPORT_FORMAT = process.env.EXPORT_FORMAT === 'mp4' ? 'mp4' : 'mp3';
 
 async function getExtensionId(context: BrowserContext): Promise<string> {
   const existing = context.serviceWorkers();
@@ -94,9 +95,10 @@ async function main(): Promise<void> {
     console.info('[native-smoke] Starting export via helper API (same path as popup)…');
     const job = await startNativeExport({
       url: YOUTUBE_URL,
+      format: EXPORT_FORMAT,
       semitones: -2,
       fineTuneCents: 0,
-      filename: 'native-smoke-test.mp3',
+      filename: `native-smoke-test.${EXPORT_FORMAT}`,
     });
 
     let lastProgress = -1;
@@ -114,7 +116,8 @@ async function main(): Promise<void> {
               throw new Error('Native export download failed.');
             }
             const buffer = await response.arrayBuffer();
-            const blob = new Blob([buffer], { type: 'audio/mpeg' });
+            const type = filename.endsWith('.mp4') ? 'video/mp4' : 'audio/mpeg';
+            const blob = new Blob([buffer], { type });
             const url = URL.createObjectURL(blob);
             try {
               return await chrome.downloads.download({ url, filename, saveAs: false });

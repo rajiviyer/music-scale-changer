@@ -237,8 +237,23 @@ button:disabled {
   color: #81c784;
 }
 
-.helper-status[data-state='offline'] {
-  color: #ffb74d;
+.helper-status[data-state='offline'],
+.helper-status[data-state='checking'] {
+  color: #aaa;
+}
+
+.fast-mode-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: -4px 0 10px;
+  font-size: 0.78rem;
+  color: #ccc;
+  cursor: pointer;
+}
+
+.fast-mode-row[hidden] {
+  display: none;
 }
 
 .helper-status[data-state='error'] {
@@ -329,4 +344,52 @@ button:disabled {
 
 .export-actions {
   flex-direction: column;
+}
+
+.key-controls {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.key-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.75rem;
+  color: #aaa;
+}
+
+.key-field select {
+  width: 100%;
+  padding: 5px 6px;
+  border: 1px solid #444;
+  border-radius: 6px;
+  background: #1e1e1e;
+  color: #f1f1f1;
+  font: inherit;
+  font-size: 0.8rem;
+}
+
+.key-shift {
+  min-height: 1em;
+  margin: 8px 0;
+  font-size: 0.8rem;
+  color: #ddd;
+}
+
+.site-card {
+  padding-top: 10px;
+  padding-bottom: 10px;
+}
+
+.site-card .fast-mode-row {
+  margin: 0;
+}
+
+.site-hint {
+  margin: 6px 0 0;
+  font-size: 0.75rem;
+  color: #ffb74d;
 }

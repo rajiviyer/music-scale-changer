@@ -5,3 +5,7 @@ dist/
 *.log
 .spike-output/
 .playwright-profile/
+keys/
+release/
+native-helper/build/
+demo/media/

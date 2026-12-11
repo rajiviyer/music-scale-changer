@@ -1,5 +1,7 @@
 export const NATIVE_HELPER_ORIGIN = 'http://127.0.0.1:38472';
 
+export type NativeExportFormat = 'mp3' | 'mp4';
+
 export interface NativeHelperHealth {
   ok: boolean;
   version?: string;
@@ -27,6 +29,7 @@ export async function checkNativeHelperHealth(): Promise<NativeHelperHealth> {
 
 export async function startNativeExport(request: {
   url: string;
+  format: NativeExportFormat;
   semitones: number;
   fineTuneCents: number;
   filename: string;
@@ -50,6 +53,11 @@ export async function getNativeExportJob(jobId: string): Promise<NativeExportJob
     throw new Error(payload.message ?? 'Could not read export job.');
   }
   return payload.job;
+}
+
+/** Direct URL of a finished job's file, so chrome.downloads can stream it (no in-memory copy). */
+export function nativeExportDownloadUrl(jobId: string): string {
+  return `${NATIVE_HELPER_ORIGIN}/v1/jobs/${jobId}/download`;
 }
 
 export async function downloadNativeExportJob(jobId: string): Promise<ArrayBuffer> {

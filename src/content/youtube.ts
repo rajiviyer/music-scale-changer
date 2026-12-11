@@ -44,7 +44,15 @@ if (!window.__mscContentScriptLoaded) {
   });
 
   // Only auto-load the heavy module when this video has saved non-zero pitch.
+  // On your own sites the script only runs because you enabled it there, so start right away;
+  // the saved key for each video is applied when it plays.
   void (async () => {
+    if (!location.hostname.endsWith('youtube.com')) {
+      const boot = await loadBoot();
+      await boot.activate();
+      return;
+    }
+
     const videoId = getVideoIdFromUrl(location.href);
     if (!videoId) {
       return;

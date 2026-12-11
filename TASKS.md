@@ -240,20 +240,20 @@ _(Manual: load `dist/` in Chrome and run popup spikes on a playing YouTube video
 
 ### 5.1 Video track capture
 
-- [ ] **5.1.1** Spike: `video.captureStream()` vs canvas draw loop vs tab capture video track
+- [x] **5.1.1** Spike: `video.captureStream()` vs canvas draw loop vs tab capture video track — captureStream + MediaRecorder (MP4)
 - [ ] **5.1.2** Choose approach that survives YouTube DRM/UI constraints
 - [ ] **5.1.3** Maintain sync between captured video frames and processed audio
 
 ### 5.2 Muxing
 
-- [ ] **5.2.1** Integrate ffmpeg.wasm (or native helper) for mux
-- [ ] **5.2.2** Support output formats: MP4 (H.264 + AAC) minimum; WebM optional
+- [x] **5.2.1** Integrate ffmpeg.wasm (or native helper) for mux — native helper (ffmpeg, video stream copy)
+- [x] **5.2.2** Support output formats: MP4 (H.264 + AAC) minimum; WebM optional
 - [ ] **5.2.3** Progress UI for mux stage (separate from record stage)
 - [ ] **5.2.4** Memory cap strategy for long videos (chunk mux or native helper)
 
 ### 5.3 UX
 
-- [ ] **5.3.1** Download menu: “Audio only (MP3)” vs “Video + retuned audio (MP4)”
+- [x] **5.3.1** Download menu: “Audio only (MP3)” vs “Video + retuned audio (MP4)”
 - [ ] **5.3.2** Estimate output file size before starting
 - [ ] **5.3.3** Background export notification when user switches tabs
 
@@ -300,7 +300,7 @@ _(Manual: load `dist/` in Chrome and run popup spikes on a playing YouTube video
 - [ ] **7.1** Port manifest to MV3 Firefox-compatible subset (`browser_specific_settings`)
 - [ ] **7.2** Replace/adapt Chrome-only APIs (`offscreen`, `tabCapture` differences)
 - [ ] **7.3** YouTube Music support
-- [ ] **7.4** Optional native companion for fast full-track export
+- [x] **7.4** Optional native companion for fast full-track export (Windows)
 - [ ] **7.5** Cloud sync of per-video settings (account system — large scope)
 
 ---
@@ -351,6 +351,8 @@ _(Manual: load `dist/` in Chrome and run popup spikes on a playing YouTube video
 |------|--------|
 | 2026-06-02 | Task document created. Requirements locked. Research notes from Transpose/KeyPitch/Tonika incorporated. |
 | 2026-06-02 | **Phase 1–2 started.** Production popup (sliders, reset), per-video storage, tab capture CTA. |
+| 2026-12-11 | Helper pitch fix (keeps tempo). MP4 export: in-browser MediaRecorder recording + fast companion path. Companion becomes a native-messaging host (auto-launched) packaged as a Windows exe + installer. Extension ID pinned via manifest key. |
+| 2026-12-11 | Target-key picker (song key + change-to key, apply). Own-page support: any page with a `<video>` (activeTab, optional per-site auto-enable), CORS/file:// detection with explanation, fast mode via the video file URL. Demo page + generated demo song. Fixes: key analyzer kept restarting (lost detected key), slower/steadier detection, MP3 export sent audio as ArrayBuffer over JSON messaging (arrived empty). Companion API: extension origins only, http(s) links only, safe filenames. |
 
 ---
 

@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdir, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -18,23 +18,75 @@ export interface ExportJob {
   createdAt: number;
 }
 
+export type ExportFormat = 'mp3' | 'mp4';
+
 export interface StartExportRequest {
   url: string;
+  format: ExportFormat;
   semitones: number;
   fineTuneCents: number;
   filename: string;
 }
 
 const jobs = new Map<string, ExportJob>();
+const jobAborts = new Map<string, AbortController>();
+let toolsGate: Promise<unknown> = Promise.resolve();
+
+/** Jobs wait for this first (e.g. a yt-dlp self-update in progress). */
+export function setToolsGate(gate: Promise<unknown>): void {
+  toolsGate = gate.catch(() => undefined);
+}
 const workDir = join(tmpdir(), 'music-scale-changer-helper');
 
-async function findDownloadedMp3(dir: string): Promise<string> {
+async function findDownloadedSource(dir: string, extension: string): Promise<string> {
   const entries = await readdir(dir, { withFileTypes: true });
-  const mp3 = entries.find((entry) => entry.isFile() && entry.name.toLowerCase().endsWith('.mp3'));
-  if (!mp3) {
-    throw new Error('yt-dlp did not produce an MP3 file.');
+  const match = entries.find(
+    (entry) => entry.isFile() && entry.name.toLowerCase() === `source.${extension}`,
+  );
+  if (!match) {
+    throw new Error(`yt-dlp did not produce a .${extension} file.`);
   }
-  return join(dir, mp3.name);
+  return join(dir, match.name);
+}
+
+/** Prefer H.264 + AAC so the result plays everywhere; fall back to any MP4-compatible streams. */
+const MP4_FORMAT_SELECTOR =
+  'bv*[vcodec^=avc1]+ba[ext=m4a]/bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b';
+
+function ytdlpArgs(format: ExportFormat, outputTemplate: string, url: string): string[] {
+  const common = ['--no-playlist', '--no-warnings', '--newline', '-o', outputTemplate];
+  if (format === 'mp4') {
+    return [...common, '-f', MP4_FORMAT_SELECTOR, '--merge-output-format', 'mp4', url];
+  }
+  return [...common, '-x', '--audio-format', 'mp3', '--audio-quality', '0', url];
+}
+
+function ffmpegPitchArgs(format: ExportFormat, sourcePath: string, filter: string, outputPath: string): string[] {
+  const progress = ['-progress', 'pipe:2', '-nostats', '-loglevel', 'error'];
+  if (format === 'mp4') {
+    return [
+      '-y',
+      '-i',
+      sourcePath,
+      '-map',
+      '0:v:0',
+      '-map',
+      '0:a:0',
+      '-c:v',
+      'copy',
+      '-af',
+      filter,
+      '-c:a',
+      'aac',
+      '-b:a',
+      '192k',
+      '-movflags',
+      '+faststart',
+      ...progress,
+      outputPath,
+    ];
+  }
+  return ['-y', '-i', sourcePath, '-af', filter, '-codec:a', 'libmp3lame', '-b:a', '192k', ...progress, outputPath];
 }
 
 async function probeSampleRate(ffprobe: string, filePath: string): Promise<number> {
@@ -91,13 +143,24 @@ function createLineParser(onLine: (line: string) => void): (chunk: string) => vo
   };
 }
 
-async function runExportJob(job: ExportJob, tools: ToolPaths, request: StartExportRequest): Promise<void> {
+async function runExportJob(
+  job: ExportJob,
+  tools: ToolPaths,
+  request: StartExportRequest,
+  signal: AbortSignal,
+): Promise<void> {
   const jobDir = join(workDir, job.id);
   await mkdir(jobDir, { recursive: true });
 
   try {
+    job.message = 'Getting ready…';
+    await toolsGate;
+    if (signal.aborted) {
+      return;
+    }
     job.status = 'downloading';
-    job.message = 'Downloading audio from YouTube…';
+    const what = request.format === 'mp4' ? 'video' : 'audio';
+    job.message = `Downloading ${what} from YouTube…`;
     job.progress = 5;
 
     const outputTemplate = join(jobDir, 'source.%(ext)s');
@@ -106,37 +169,29 @@ async function runExportJob(job: ExportJob, tools: ToolPaths, request: StartExpo
       if (downloadMatch) {
         const pct = Number.parseFloat(downloadMatch[1]!);
         job.progress = Math.min(65, Math.round(5 + pct * 0.6));
-        job.message = `Downloading audio from YouTube… ${pct.toFixed(1)}%`;
+        job.message = `Downloading ${what} from YouTube… ${pct.toFixed(1)}%`;
         return;
       }
-      if (line.includes('[ExtractAudio]') || line.includes('[ffmpeg]')) {
+      if (line.includes('[ExtractAudio]')) {
         job.progress = Math.max(job.progress, 66);
         job.message = 'Converting audio to MP3…';
+      } else if (line.includes('[Merger]') || line.includes('[ffmpeg]')) {
+        job.progress = Math.max(job.progress, 66);
+        job.message = 'Merging video and audio…';
       }
     });
 
     await runCommand(
       tools.ytdlp,
-      [
-        '--no-playlist',
-        '--no-warnings',
-        '--newline',
-        '-x',
-        '--audio-format',
-        'mp3',
-        '--audio-quality',
-        '128K',
-        '-o',
-        outputTemplate,
-        request.url,
-      ],
+      ytdlpArgs(request.format, outputTemplate, request.url),
       {
+        signal,
         onStdout: parseDownloadOutput,
         onStderr: parseDownloadOutput,
       },
     );
 
-    const sourcePath = await findDownloadedMp3(jobDir);
+    const sourcePath = await findDownloadedSource(jobDir, request.format);
     const factor = pitchFactor(request.semitones, request.fineTuneCents);
     const outputPath = join(jobDir, request.filename);
 
@@ -187,24 +242,9 @@ async function runExportJob(job: ExportJob, tools: ToolPaths, request: StartExpo
 
     await runCommand(
       tools.ffmpeg,
-      [
-        '-y',
-        '-i',
-        sourcePath,
-        '-af',
-        filter,
-        '-codec:a',
-        'libmp3lame',
-        '-b:a',
-        '192k',
-        '-progress',
-        'pipe:2',
-        '-nostats',
-        '-loglevel',
-        'error',
-        outputPath,
-      ],
+      ffmpegPitchArgs(request.format, sourcePath, filter, outputPath),
       {
+        signal,
         onStderr: parsePitchOutput,
       },
     );
@@ -214,6 +254,9 @@ async function runExportJob(job: ExportJob, tools: ToolPaths, request: StartExpo
     job.progress = 100;
     job.outputPath = outputPath;
   } catch (error) {
+    if (signal.aborted) {
+      return;
+    }
     job.status = 'error';
     job.error = error instanceof Error ? error.message : String(error);
     job.message = job.error;
@@ -242,15 +285,14 @@ export async function startExport(tools: ToolPaths, request: StartExportRequest)
   };
 
   jobs.set(job.id, job);
-  void runExportJob(job, tools, request);
+  const abort = new AbortController();
+  jobAborts.set(job.id, abort);
+  void runExportJob(job, tools, request, abort.signal).finally(() => jobAborts.delete(job.id));
   return job;
 }
 
-export async function readJobOutput(job: ExportJob): Promise<Buffer> {
-  if (!job.outputPath) {
-    throw new Error('Job output is not ready.');
-  }
-  return readFile(job.outputPath);
+export function contentTypeFor(filename: string): string {
+  return filename.toLowerCase().endsWith('.mp4') ? 'video/mp4' : 'audio/mpeg';
 }
 
 export async function deleteJob(jobId: string): Promise<void> {
@@ -266,5 +308,13 @@ export function cancelJob(jobId: string): boolean {
   job.status = 'error';
   job.error = 'Cancelled.';
   job.message = 'Cancelled.';
+  jobAborts.get(jobId)?.abort();
   return true;
+}
+
+/** True while any job is still downloading or converting. */
+export function hasActiveJobs(): boolean {
+  return [...jobs.values()].some(
+    (job) => job.status === 'queued' || job.status === 'downloading' || job.status === 'pitching',
+  );
 }

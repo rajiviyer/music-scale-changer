@@ -1,4 +1,4 @@
-import { MIN_MP3_BYTES } from '../shared/export-utils';
+import { MIN_MP3_BYTES, arrayBufferToBase64, base64ToFloat32 } from '../shared/export-utils';
 import { StreamingMp3Encoder, ensureLamejsReady } from '../shared/mp3-encode';
 import type { Message } from '../shared/messages';
 import { createPitchGraph, summarizeSpike } from '../shared/pitch-graph';
@@ -48,11 +48,10 @@ async function finishExport(): Promise<{ ok: boolean; message: string }> {
       return { ok: false, message: 'No audio captured during export.' };
     }
 
-    const buffer = new Uint8Array(data).buffer;
     await chrome.runtime.sendMessage({
       type: 'EXPORT_ENCODE_COMPLETE',
       payload: {
-        buffer,
+        base64: arrayBufferToBase64(new Uint8Array(data).buffer),
         filename: exportFilename,
       },
     } satisfies Message);
@@ -73,10 +72,9 @@ chrome.runtime.onConnect.addListener((port) => {
     return;
   }
 
-  port.onMessage.addListener((message: { type: string; buffer?: ArrayBuffer; length?: number }) => {
-    if (message.type === 'pcm' && message.buffer && mp3Encoder) {
-      const samples = new Float32Array(message.buffer, 0, message.length ?? 0);
-      mp3Encoder.write(samples);
+  port.onMessage.addListener((message: { type: string; data?: string }) => {
+    if (message.type === 'pcm' && message.data && mp3Encoder) {
+      mp3Encoder.write(base64ToFloat32(message.data));
       pcmChunkCount += 1;
       return;
     }

@@ -13,7 +13,11 @@
     "spike:youtube-hook": "tsx spikes/youtube-audio-hook-smoke.ts",
     "spike:native-export": "tsx spikes/native-export-smoke.ts",
     "helper": "pnpm --dir native-helper install && pnpm --dir native-helper start",
-    "helper:check": "pnpm --dir native-helper check-tools"
+    "helper:check": "pnpm --dir native-helper check-tools",
+    "package": "pnpm build && node scripts/package-release.mjs",
+    "helper:exe": "node native-helper/scripts/build-exe.mjs",
+    "demo": "node scripts/demo-server.mjs",
+    "demo:media": "node scripts/make-demo-media.mjs"
   },
   "keywords": [
     "chrome-extension",

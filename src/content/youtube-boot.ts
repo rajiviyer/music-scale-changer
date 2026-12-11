@@ -13,9 +13,10 @@ import {
   type GlobalSettings,
 } from '../shared/storage';
 import { PcmCapture } from '../shared/pcm-capture';
-import { buildMp3Filename, DEFAULT_MP3_KBPS, MAX_EXPORT_SECONDS } from '../shared/export-utils';
+import { buildExportFilename, DEFAULT_MP3_KBPS, float32ToBase64, MAX_EXPORT_SECONDS } from '../shared/export-utils';
+import { VideoRecording } from '../shared/video-recorder';
 import { traceExport } from '../shared/export-trace';
-import { EMPTY_EXPORT_STATE, type ExportStatePayload } from '../shared/messages';
+import { EMPTY_EXPORT_STATE, type ExportFormat, type ExportStatePayload } from '../shared/messages';
 
 let activated = false;
 let keyDetectionEnabled = false;
@@ -245,8 +246,60 @@ async function handleVisibilityChange(): Promise<void> {
   await resumeAudioPipeline();
 }
 
+const IS_YOUTUBE = location.hostname === 'youtube.com' || location.hostname.endsWith('.youtube.com');
+
+function videoArea(video: HTMLVideoElement): number {
+  const rect = video.getBoundingClientRect();
+  return rect.width * rect.height;
+}
+
+/** YouTube's main player, or on any other page the playing video, else the largest one. */
 function getVideoElement(): HTMLVideoElement | null {
-  return document.querySelector('video.html5-main-video') ?? document.querySelector('video');
+  const youtube = document.querySelector<HTMLVideoElement>('video.html5-main-video');
+  if (youtube) {
+    return youtube;
+  }
+  const videos = [...document.querySelectorAll('video')];
+  if (videos.length <= 1) {
+    return videos[0] ?? null;
+  }
+  return (
+    videos.find((video) => !video.paused && !video.ended) ??
+    videos.reduce((best, video) => (videoArea(video) > videoArea(best) ? video : best))
+  );
+}
+
+function videoSourceUrl(video: HTMLVideoElement): URL | null {
+  const src = video.currentSrc || video.src || video.querySelector('source')?.src || '';
+  if (!src) {
+    return null;
+  }
+  try {
+    return new URL(src, location.href);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Browsers silence audio from another site unless that site allows it (CORS), and Chrome treats
+ * every local file as its own site. Routing such a video into Web Audio would mute it.
+ */
+function audioBlockedReason(video: HTMLVideoElement): string | undefined {
+  if (IS_YOUTUBE) {
+    return undefined;
+  }
+  const source = videoSourceUrl(video);
+  if (!source || source.protocol === 'blob:' || source.protocol === 'data:') {
+    return undefined;
+  }
+  if (location.protocol === 'file:') {
+    return 'Chrome blocks audio processing for videos opened as local files. Open the page from a web server instead (for example: pnpm demo).';
+  }
+  if (source.origin !== location.origin && !video.crossOrigin) {
+    return `This video is loaded from ${source.hostname}, which doesn't allow audio processing. Host it on the same site as the page, or add crossorigin to the <video> tag and CORS headers on that server.`;
+  }
+  return undefined;
 }
 
 function getVideoMetadata(): VideoMetadata | undefined {
@@ -254,23 +307,38 @@ function getVideoMetadata(): VideoMetadata | undefined {
   if (!video) {
     return undefined;
   }
+  const durationSec = Number.isFinite(video.duration) ? video.duration : 0;
 
-  const videoId =
-    new URLSearchParams(location.search).get('v') ??
-    location.pathname.match(/\/shorts\/([^/?]+)/)?.[1] ??
-    '';
+  if (IS_YOUTUBE) {
+    const videoId =
+      new URLSearchParams(location.search).get('v') ??
+      location.pathname.match(/\/shorts\/([^/?]+)/)?.[1] ??
+      '';
+    const title =
+      document.querySelector('h1 yt-formatted-string, h1.title')?.textContent?.trim() ??
+      document.title.replace(' - YouTube', '');
+    const channel =
+      document.querySelector('#channel-name a, ytd-channel-name a')?.textContent?.trim() ?? 'Unknown';
+    return { videoId, title, channel, durationSec, site: 'youtube' };
+  }
 
+  const source = videoSourceUrl(video);
+  const fileName = source ? decodeURIComponent(source.pathname.split('/').pop() ?? '') : '';
   const title =
-    document.querySelector('h1 yt-formatted-string, h1.title')?.textContent?.trim() ??
-    document.title.replace(' - YouTube', '');
-  const channel =
-    document.querySelector('#channel-name a, ytd-channel-name a')?.textContent?.trim() ?? 'Unknown';
-
+    video.getAttribute('title')?.trim() ||
+    video.dataset.title?.trim() ||
+    document.title.trim() ||
+    fileName.replace(/\.[a-z0-9]+$/i, '') ||
+    'video';
   return {
-    videoId,
+    // Settings are remembered per page + video file.
+    videoId: `web:${location.origin}${location.pathname}|${fileName}`,
     title,
-    channel,
-    durationSec: Number.isFinite(video.duration) ? video.duration : 0,
+    channel: location.hostname || 'Local page',
+    durationSec,
+    site: 'web',
+    sourceUrl: source && (source.protocol === 'http:' || source.protocol === 'https:') ? source.href : undefined,
+    audioBlockedReason: audioBlockedReason(video),
   };
 }
 
@@ -369,7 +437,16 @@ async function ensureSharedAudioContext(): Promise<AudioContext> {
   return audioContext;
 }
 
+/** Refuse to route audio the browser would silence (see audioBlockedReason). */
+function assertAudioAllowed(video: HTMLVideoElement): void {
+  const reason = audioBlockedReason(video);
+  if (reason) {
+    throw new Error(reason);
+  }
+}
+
 async function ensureKeyDetectionTap(video: HTMLVideoElement): Promise<void> {
+  assertAudioAllowed(video);
   if (activeGraph) {
     startKeyAnalyzer();
     return;
@@ -477,6 +554,7 @@ async function loadPitchForCurrentVideo(): Promise<void> {
   }
 
   state.currentVideoId = videoId;
+  keyAnalyzer?.clearDetection();
   const stored = await loadVideoSettings(videoId, settings);
   state.semitones = stored.semitones;
   state.fineTuneCents = stored.fineTuneCents;
@@ -488,6 +566,7 @@ async function ensureCaptureStreamGraph(
   video: HTMLVideoElement,
   pitchSemitones: number,
 ): Promise<void> {
+  assertAudioAllowed(video);
   releasePitchGraph();
 
   if (boundVideo && boundVideo !== video) {
@@ -522,6 +601,7 @@ async function ensureCaptureStreamGraph(
 }
 
 async function ensureAudioGraph(video: HTMLVideoElement, pitchSemitones: number): Promise<void> {
+  assertAudioAllowed(video);
   if (boundVideo === video && activeGraph && audioContext && audioContext.state !== 'closed') {
     await resumeAudioContext();
     activeGraph.setSemitones(pitchSemitones);
@@ -808,39 +888,38 @@ function stopVideoWatcher(): void {
 
 function watchPlayerRoot(root: Element): void {
   playerObserver?.disconnect();
+  const pick = (): HTMLVideoElement | null =>
+    root === document.body ? getVideoElement() : root.querySelector('video');
   playerObserver = new MutationObserver(() => {
-    const video = root.querySelector('video');
+    const video = pick();
     if (video) {
       bindVideo(video);
     }
   });
   playerObserver.observe(root, { childList: true, subtree: true });
 
-  const video = root.querySelector('video');
+  const video = pick();
   if (video) {
     bindVideo(video);
+  } else {
+    updateConnection('idle');
   }
 }
 
 function watchForVideo(): void {
-  const attach = () => {
-    const player = document.querySelector('#movie_player');
-    if (player) {
-      watchPlayerRoot(player);
-      return;
-    }
-
-    const video = getVideoElement();
-    if (video) {
-      bindVideo(video);
-      return;
-    }
-
-    updateConnection('idle');
-  };
-
-  attach();
+  // YouTube: its player root. Any other page: the whole page, so videos added later are found.
+  watchPlayerRoot(document.querySelector('#movie_player') ?? document.body);
   document.addEventListener('yt-navigate-finish', onNavigateFinish);
+  if (!IS_YOUTUBE) {
+    document.addEventListener('play', onAnyVideoPlay, true);
+  }
+}
+
+/** Web pages: a different video on the page that starts playing becomes the one we control. */
+function onAnyVideoPlay(event: Event): void {
+  if (event.target instanceof HTMLVideoElement && event.target !== observedVideo && !isExportActive()) {
+    bindVideo(event.target);
+  }
 }
 
 function onNavigateFinish(): void {
@@ -892,6 +971,7 @@ export function deactivate(releaseUi = true): void {
   if (releaseUi && currentPitchSemitones() === 0) {
     stopVideoWatcher();
     document.removeEventListener('yt-navigate-finish', onNavigateFinish);
+    document.removeEventListener('play', onAnyVideoPlay, true);
     teardownAudioGraph();
     activated = false;
     updateConnection('idle');
@@ -929,6 +1009,8 @@ export function disableKeyDetection(): void {
 }
 
 let exportVideo: HTMLVideoElement | null = null;
+let exportFormat: ExportFormat = 'mp3';
+let videoRecording: VideoRecording | null = null;
 let exportEndedHandler: (() => void) | null = null;
 let exportPauseHandler: (() => void) | null = null;
 let exportUserSeekHandler: (() => void) | null = null;
@@ -1018,6 +1100,9 @@ function clearExportCapture(): void {
   pcmCapture?.stop();
   pcmCapture = null;
 
+  videoRecording?.discard();
+  videoRecording = null;
+
   clearExportListeners();
 
   try {
@@ -1028,8 +1113,11 @@ function clearExportCapture(): void {
   exportPort = null;
 }
 
-async function startAudioExport(kbps = DEFAULT_MP3_KBPS): Promise<{ ok: boolean; message: string }> {
-  await traceExport('page:startAudioExport');
+async function startAudioExport(
+  kbps = DEFAULT_MP3_KBPS,
+  format: ExportFormat = 'mp3',
+): Promise<{ ok: boolean; message: string }> {
+  await traceExport('page:startAudioExport', format);
   if (exportRecording.status === 'recording' || exportRecording.status === 'encoding') {
     return { ok: false, message: 'Export already in progress.' };
   }
@@ -1083,10 +1171,17 @@ async function startAudioExport(kbps = DEFAULT_MP3_KBPS): Promise<{ ok: boolean;
   }
 
   const meta = getVideoMetadata();
-  const filename = buildMp3Filename(
+  exportFormat = format;
+
+  if (format === 'mp4') {
+    return startVideoExport(video, meta?.title ?? 'youtube-video');
+  }
+
+  const filename = buildExportFilename(
     meta?.title ?? 'youtube-audio',
     state.semitones,
     state.fineTuneCents,
+    'mp3',
   );
 
   await chrome.runtime.sendMessage({ type: 'OPEN_OFFSCREEN' } satisfies Message);
@@ -1117,10 +1212,126 @@ async function startAudioExport(kbps = DEFAULT_MP3_KBPS): Promise<{ ok: boolean;
   console.info('[music-scale-changer] MP3 encoder ready, starting capture');
 
   exportPort = chrome.runtime.connect({ name: 'mp3-export' });
-  exportVideo = video;
-  exportRecording.message = 'Preparing full-track export…';
-  syncExportOverlay();
 
+  const started = await beginPlaythrough(video, 'Exporting pitch-shifted audio…');
+  if (!started.ok) {
+    return started;
+  }
+
+  pcmCapture = new PcmCapture();
+  pcmCapture.start(audioContext, activeGraph.output, (samples) => {
+    if (exportRecording.status !== 'recording') {
+      return;
+    }
+    try {
+      exportPort?.postMessage({ type: 'pcm', data: float32ToBase64(samples) });
+    } catch {
+      // Port may have closed.
+    }
+  });
+
+  startExportProgressTimer();
+
+  return {
+    ok: true,
+    message: 'Exporting full track from the beginning — keep this tab open.',
+  };
+}
+
+/** Records the video picture + pitch-shifted audio while the video plays once, in real time. */
+async function startVideoExport(
+  video: HTMLVideoElement,
+  title: string,
+): Promise<{ ok: boolean; message: string }> {
+  if (!activeGraph || !audioContext) {
+    return reportExportFailure('Pitch processing unavailable.');
+  }
+
+  let recording: VideoRecording;
+  try {
+    recording = new VideoRecording(video, audioContext, activeGraph.output);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return reportExportFailure(message);
+  }
+
+  const filename = buildExportFilename(title, state.semitones, state.fineTuneCents, recording.extension);
+  await traceExport('page:video-recorder', recording.mimeType);
+
+  const started = await beginPlaythrough(video, 'Recording video with new audio…');
+  if (!started.ok) {
+    recording.discard();
+    return started;
+  }
+
+  videoRecording = recording;
+  recording.start();
+  recording.onFinished = (blob) => {
+    saveBlobToDownloads(blob, filename);
+    void traceExport('page:video-saved', `${filename} ${blob.size} bytes`);
+    handleExportResult({ ok: true, message: `Saved ${filename} to your Downloads folder.`, filename });
+  };
+
+  startExportProgressTimer();
+
+  return {
+    ok: true,
+    message: 'Recording the video from the beginning — keep this tab open and visible.',
+  };
+}
+
+function saveBlobToDownloads(blob: Blob, filename: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/** Playback that hasn't moved for this long during a download is treated as stuck. */
+const EXPORT_STALL_LIMIT_MS = 30_000;
+
+function startExportProgressTimer(): void {
+  let lastTime = -1;
+  let lastProgressAt = Date.now();
+  exportProgressTimer = window.setInterval(() => {
+    if (!exportVideo || exportRecording.status !== 'recording') {
+      return;
+    }
+
+    // YouTube sometimes swaps in a new <video> element (player reload, ads, recovery
+    // after buffering). The recording is tied to the old one, so stop with a clear message.
+    if (!exportVideo.isConnected || getVideoElement() !== exportVideo) {
+      void cancelAudioExport('YouTube reloaded its player during the download — please try again.');
+      return;
+    }
+
+    if (exportVideo.currentTime !== lastTime) {
+      lastTime = exportVideo.currentTime;
+      lastProgressAt = Date.now();
+    } else if (Date.now() - lastProgressAt > EXPORT_STALL_LIMIT_MS) {
+      void cancelAudioExport('The video stopped playing (buffering?) — please try again.');
+      return;
+    }
+
+    exportRecording.elapsedSec = exportVideo.currentTime;
+    syncExportOverlay();
+    if (exportRecording.elapsedSec >= MAX_EXPORT_SECONDS) {
+      void stopAudioExport();
+    }
+  }, 500);
+}
+
+/** Restart the video from 0, wire end/pause/seek handlers, and start playback. */
+async function beginPlaythrough(
+  video: HTMLVideoElement,
+  recordingMessage: string,
+): Promise<{ ok: boolean; message: string }> {
+  exportVideo = video;
   exportRecording.message = 'Restarting from the beginning…';
   syncExportOverlay();
 
@@ -1149,7 +1360,7 @@ async function startAudioExport(kbps = DEFAULT_MP3_KBPS): Promise<{ ok: boolean;
   };
   video.addEventListener('seeked', exportUserSeekHandler);
 
-  exportRecording.message = 'Exporting pitch-shifted audio…';
+  exportRecording.message = recordingMessage;
   syncExportOverlay();
 
   try {
@@ -1159,38 +1370,7 @@ async function startAudioExport(kbps = DEFAULT_MP3_KBPS): Promise<{ ok: boolean;
     return reportExportFailure('Could not start playback for export.');
   }
 
-  pcmCapture = new PcmCapture();
-  pcmCapture.start(audioContext, activeGraph.output, (samples) => {
-    if (exportRecording.status !== 'recording') {
-      return;
-    }
-    const copy = new Float32Array(samples);
-    try {
-      exportPort?.postMessage({
-        type: 'pcm',
-        buffer: copy.buffer,
-        length: copy.length,
-      });
-    } catch {
-      // Port may have closed.
-    }
-  });
-
-  exportProgressTimer = window.setInterval(() => {
-    if (!exportVideo || exportRecording.status !== 'recording') {
-      return;
-    }
-    exportRecording.elapsedSec = exportVideo.currentTime;
-    syncExportOverlay();
-    if (exportRecording.elapsedSec >= MAX_EXPORT_SECONDS) {
-      void stopAudioExport();
-    }
-  }, 500);
-
-  return {
-    ok: true,
-    message: 'Exporting full track from the beginning — keep this tab open.',
-  };
+  return { ok: true, message: recordingMessage };
 }
 
 async function stopAudioExport(): Promise<{ ok: boolean; message: string }> {
@@ -1199,13 +1379,22 @@ async function stopAudioExport(): Promise<{ ok: boolean; message: string }> {
   }
 
   exportRecording.status = 'encoding';
-  exportRecording.message = 'Encoding MP3…';
+  exportRecording.message = exportFormat === 'mp4' ? 'Saving video…' : 'Encoding MP3…';
   syncExportOverlay();
   startEncodingTimeout();
 
   if (exportProgressTimer !== null) {
     window.clearInterval(exportProgressTimer);
     exportProgressTimer = null;
+  }
+
+  if (exportFormat === 'mp4') {
+    clearExportListeners();
+    exportVideo = null;
+    const recording = videoRecording;
+    videoRecording = null;
+    recording?.stop();
+    return { ok: true, message: 'Saving video…' };
   }
 
   pcmCapture?.stop();
@@ -1363,7 +1552,7 @@ export function handleMessage(
       const { traceExport } = await import('../shared/export-trace');
       await traceExport('page:received-start');
       try {
-        const payload = await startAudioExport(message.payload.kbps);
+        const payload = await startAudioExport(message.payload.kbps, message.payload.format);
         await traceExport('page:start-result', payload.ok ? 'ok' : payload.message);
         sendResponse({ type: 'EXPORT_RESULT', payload });
       } catch (error: unknown) {
